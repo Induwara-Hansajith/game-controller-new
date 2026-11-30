@@ -32,7 +32,7 @@ STALE_TIMEOUT_SEC = 0.45
 HEARTBEAT_TIMEOUT_SEC = 6.0
 DISCONNECT_GRACE_SEC = 3.5
 PAIRING_PIN = f"{secrets.randbelow(1_000_000):06d}"
-VERSION = "0.1.0-beta.8"
+VERSION = "0.1.0-beta.9"
 BINARY_UDP_MAGIC = b"PCU1"
 BINARY_UDP_STRUCT = struct.Struct("!4s8sIB12fBH")
 
@@ -380,7 +380,7 @@ def _apply_input_packet(packet: dict, device: ControllerDevice, transport: str) 
     if not isinstance(buttons_value, list):
         buttons_value = []
     mode = str(packet.get("mode", "racepad")).strip().lower()
-    if mode not in ("gamepad", "racepad"):
+    if mode not in ("gamepad", "racepad", "eurotruck"):
         mode = "racepad"
     dpad_value = packet.get("dpad", {})
     if not isinstance(dpad_value, (dict, str)):
@@ -390,7 +390,7 @@ def _apply_input_packet(packet: dict, device: ControllerDevice, transport: str) 
         "controller_mode": mode,
         "transport": transport,
         "steer": clamp(packet.get("steer", 0.0), -1.0, 1.0),
-        "steer_deg": clamp(packet["steer_deg"], -360.0, 360.0) if "steer_deg" in packet else None,
+        "steer_deg": clamp(packet["steer_deg"], -540.0, 540.0) if "steer_deg" in packet else None,
         "throttle": clamp(packet.get("throttle"), 0.0, 1.0),
         "brake": clamp(packet.get("brake"), 0.0, 1.0),
         "clutch": clamp(packet.get("clutch"), 0.0, 1.0),
@@ -427,14 +427,14 @@ def _apply_binary_packet(data: bytes, device: ControllerDevice) -> bool:
         except Exception:
             pass
 
-    mode = "gamepad" if mode_flag == 1 else "racepad"
+    mode = {1: "gamepad", 2: "eurotruck"}.get(mode_flag, "racepad")
     dpad_mask = unpacked[16]
     btn_mask = unpacked[17]
     values = {
         "controller_mode": mode,
         "transport": "udp",
         "steer": clamp_num(unpacked[4], -1.0, 1.0),
-        "steer_deg": clamp_num(unpacked[5], -360.0, 360.0),
+        "steer_deg": clamp_num(unpacked[5], -540.0, 540.0),
         "throttle": clamp_num(unpacked[6], 0.0, 1.0),
         "brake": clamp_num(unpacked[7], 0.0, 1.0),
         "clutch": clamp_num(unpacked[8], 0.0, 1.0),

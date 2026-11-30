@@ -18,7 +18,11 @@ from tkinter import ttk
 
 
 APP_DIR = Path(__file__).resolve().parent
-VERSION = "0.1.0-beta.8"
+VERSION = "0.1.0-beta.9"
+STD_BTN_NAMES = ["A", "B", "X", "Y", "LB", "RB", "BACK", "START",
+                 "PIT", "HORN", "LIGHT", "WIPER", "IGN", "NITRO", "CRUISE", "H-BRK"]
+TRUCK_BTN_NAMES = ["TRAIL", "IND R", "IND L", "H-BM", "SHFT-", "SHFT+", "RET-", "RET+",
+                   "BEACN", "HORN", "LIGHT", "WIPER", "IGN", "HAZRD", "CRUSE", "PARK"]
 
 
 def run_receiver() -> None:
@@ -38,7 +42,8 @@ class PocketControllerApp:
         self.receiver: subprocess.Popen | None = None
         self.closed = False
         self._is_connected = False
-        self._last_wheel_key: tuple[float, bool] | None = None
+        self._last_wheel_key: tuple[float, bool, str] | None = None
+        self._last_btn_mode = ""
         self._http_conn: http.client.HTTPConnection | None = None
 
         self.address_var = tk.StringVar(value="Discovering LAN…")
@@ -181,9 +186,7 @@ class PocketControllerApp:
 
         btn_row = tk.Frame(right_panel, bg="#120e1c")
         btn_row.pack(fill="x")
-        btn_names = ["A", "B", "X", "Y", "LB", "RB", "BACK", "START",
-                     "PIT", "HORN", "LIGHT", "WIPER", "IGN", "NITRO", "CRUISE", "H-BRK"]
-        for idx, name in enumerate(btn_names):
+        for idx, name in enumerate(STD_BTN_NAMES):
             box = tk.Label(btn_row, text=f"{name}\n{idx+1}", bg="#181324", fg="#94a3b8", width=5, pady=4,
                            font=("Segoe UI Semibold", 8), highlightthickness=1, highlightbackground="#2e253e")
             box.grid(row=idx // 8, column=idx % 8, sticky="nsew", padx=3, pady=3)
@@ -216,7 +219,7 @@ class PocketControllerApp:
 
         sub_info = tk.Frame(vjoy_card, bg="#120e1c")
         sub_info.pack(fill="x", pady=(6, 0))
-        tk.Label(sub_info, text="Auto chooses XInput for Gamepad mode and vJoy for Racepad mode when available. UDP discovery uses port 8767.",
+        tk.Label(sub_info, text="Auto chooses XInput for Gamepad mode and vJoy for Racepad / Euro Truck modes when available. UDP discovery uses port 8767.",
                  fg="#64748b", bg="#120e1c", font=("Segoe UI", 8)).pack(anchor="w")
 
         self._draw_wheel(0.0)
@@ -289,9 +292,10 @@ class PocketControllerApp:
             c.create_rectangle(0, 0, fill_w, 12, fill=meter["color"], outline="", tags="fill")
         meter["label"].configure(text=f"{round(pct * 100)}%")
 
-    def _draw_wheel(self, steer: float, steer_deg: float | None = None) -> None:
+    def _draw_wheel(self, steer: float, steer_deg: float | None = None, mode: str = "racepad") -> None:
         deg = steer_deg if steer_deg is not None else (steer * 90.0)
-        wheel_key = (round(deg, 2), abs(steer) > 0.05)
+        is_truck = mode == "eurotruck"
+        wheel_key = (round(deg, 2), abs(steer) > 0.05, mode)
         if wheel_key == self._last_wheel_key:
             return
         self._last_wheel_key = wheel_key
@@ -306,11 +310,13 @@ class PocketControllerApp:
 
         # Rotate wheel angle
         rad = math.radians(deg)
+        active_rim = "#f59e0b" if is_truck else "#a855f7"
+        idle_rim = "#524124" if is_truck else "#3b2c52"
 
         # Rim
-        c.create_oval(cx - r, cy - r, cx + r, cy + r, outline="#1f182c", width=12)
+        c.create_oval(cx - r, cy - r, cx + r, cy + r, outline="#1c1d22" if is_truck else "#1f182c", width=12)
         c.create_oval(cx - r + 6, cy - r + 6, cx + r - 6, cy + r - 6,
-                      outline="#a855f7" if abs(steer) > 0.05 else "#3b2c52", width=1.5)
+                      outline=active_rim if abs(steer) > 0.05 else idle_rim, width=1.5)
 
         # Top Amber Stripe
         top_rad = math.radians(deg - 90)
@@ -320,18 +326,26 @@ class PocketControllerApp:
 
         # Spokes
         spoke_len = r * 0.72
-        # Horizontal spoke
-        c.create_line(cx - spoke_len * math.cos(rad), cy - spoke_len * math.sin(rad),
-                      cx + spoke_len * math.cos(rad), cy + spoke_len * math.sin(rad),
-                      fill="#2a203c", width=6)
-        # Vertical bottom spoke
-        v_rad = math.radians(deg + 90)
-        c.create_line(cx, cy, cx + spoke_len * math.cos(v_rad), cy + spoke_len * math.sin(v_rad),
-                      fill="#2a203c", width=6)
+        if is_truck:
+            for sp_deg in (-160, -20, 62, 118):
+                sp_rad = math.radians(deg + sp_deg)
+                c.create_line(cx, cy, cx + spoke_len * math.cos(sp_rad), cy + spoke_len * math.sin(sp_rad),
+                              fill="#2d2934", width=7)
+        else:
+            # Horizontal spoke
+            c.create_line(cx - spoke_len * math.cos(rad), cy - spoke_len * math.sin(rad),
+                          cx + spoke_len * math.cos(rad), cy + spoke_len * math.sin(rad),
+                          fill="#2a203c", width=6)
+            # Vertical bottom spoke
+            v_rad = math.radians(deg + 90)
+            c.create_line(cx, cy, cx + spoke_len * math.cos(v_rad), cy + spoke_len * math.sin(v_rad),
+                          fill="#2a203c", width=6)
 
         # Center Hub
-        c.create_oval(cx - 24, cy - 24, cx + 24, cy + 24, fill="#120e1c", outline="#8b5cf6", width=2)
-        c.create_text(cx, cy, text="⌁", fill="#c084fc", font=("Segoe UI", 13, "bold"))
+        c.create_oval(cx - 24, cy - 24, cx + 24, cy + 24, fill="#120e1c",
+                      outline="#f59e0b" if is_truck else "#8b5cf6", width=2)
+        c.create_text(cx, cy, text="ETS" if is_truck else "⌁",
+                      fill="#fbbf24" if is_truck else "#c084fc", font=("Segoe UI", 10 if is_truck else 13, "bold"))
 
         # Update angle readout
         angle_int = round(deg)
@@ -449,7 +463,8 @@ class PocketControllerApp:
         ry = max(-1.0, min(1.0, float(data.get("ry", 0) or 0)))
         lt = max(0.0, min(1.0, float(data.get("lt", 0) or 0)))
         rt = max(0.0, min(1.0, float(data.get("rt", 0) or 0)))
-        self.mode_var.set(str(data.get("controller_mode", "racepad")).upper())
+        ctrl_mode = str(data.get("controller_mode", "racepad") or "racepad").strip().lower()
+        self.mode_var.set("EURO TRUCK" if ctrl_mode == "eurotruck" else ctrl_mode.upper())
         self.sticks_var.set(
             f"Sticks L {lx:+.2f}, {ly:+.2f} | R {rx:+.2f}, {ry:+.2f} | Triggers LT {lt:.0%} / RT {rt:.0%}"
         )
@@ -464,16 +479,23 @@ class PocketControllerApp:
 
         raw_deg = data.get("steer_deg")
         steer_deg = float(raw_deg) if raw_deg is not None else None
-        self._draw_wheel(steer, steer_deg)
+        self._draw_wheel(steer, steer_deg, ctrl_mode)
         self._update_meter(self.throttle_bar, throttle)
         self._update_meter(self.brake_bar, brake)
         self._update_meter(self.clutch_bar, clutch)
         self._update_meter(self.handbrake_bar, handbrake)
 
+        btn_labels = TRUCK_BTN_NAMES if ctrl_mode == "eurotruck" else STD_BTN_NAMES
+        if self._last_btn_mode != ctrl_mode:
+            self._last_btn_mode = ctrl_mode
+            for i, box in enumerate(self.button_widgets):
+                box.configure(text=f"{btn_labels[i]}\n{i+1}")
+
         buttons = data.get("buttons") or []
+        active_btn_bg = "#f59e0b" if ctrl_mode == "eurotruck" else "#8b5cf6"
         for i, box in enumerate(self.button_widgets):
             pressed = i < len(buttons) and bool(buttons[i])
-            box.configure(bg="#8b5cf6" if pressed else "#181324",
+            box.configure(bg=active_btn_bg if pressed else "#181324",
                           fg="#ffffff" if pressed else "#94a3b8",
                           highlightbackground="#ffffff" if pressed else "#2e253e")
 

@@ -661,7 +661,7 @@ final class ControllerClient {
         buffer[3] = 0x31 // 1
         for i in 0..<8 { buffer[4 + i] = sessionBytes[i] }
         writeUInt32BE(seq, into: &buffer, offset: 12)
-        buffer[16] = snap.mode == "gamepad" ? 1 : 0
+        buffer[16] = snap.mode == "gamepad" ? 1 : (snap.mode == "eurotruck" ? 2 : 0)
 
         let floats: [Float] = [
             steer, steerDeg,

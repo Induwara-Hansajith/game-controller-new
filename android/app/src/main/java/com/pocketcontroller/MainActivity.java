@@ -84,7 +84,7 @@ public final class MainActivity extends Activity implements SensorEventListener,
     private final Object tcpWriteLock = new Object();
 
     private static final float TWO_PI = (float) (2.0 * Math.PI);
-    private static final float[] LOCK_DEG_OPTIONS = {45f, 60f, 90f, 135f, 180f};
+    private static final float[] LOCK_DEG_OPTIONS = {45f, 60f, 90f, 135f, 180f, 360f, 450f};
     private static final int PROFILE_F1 = 0;
     private static final int PROFILE_BALANCED = 1;
     private static final int PROFILE_SMOOTH = 2;
@@ -172,6 +172,10 @@ public final class MainActivity extends Activity implements SensorEventListener,
         controllerPad.importLayoutJson(ControllerPad.LAYOUT_RACEPAD, prefs.getString("layout_racepad_v1", ""));
         controllerPad.importLayoutJson(ControllerPad.LAYOUT_RACEPAD_GYRO, prefs.getString("layout_racepad_gyro_v1", ""));
         controllerPad.importLayoutJson(ControllerPad.LAYOUT_GAMEPAD, prefs.getString("layout_gamepad_v1", ""));
+        controllerPad.importLayoutJson(ControllerPad.LAYOUT_EUROTRUCK, prefs.getString("layout_eurotruck_v1", ""));
+        controllerPad.importLayoutJson(ControllerPad.LAYOUT_EUROTRUCK_GYRO, prefs.getString("layout_eurotruck_gyro_v1", ""));
+        int savedMode = Math.max(0, Math.min(2, prefs.getInt("active_mode", ControllerPad.MODE_RACEPAD)));
+        controllerPad.setMode(savedMode);
 
         discoveredHost = prefs.getString("last_host", "");
         discoveredPin = prefs.getString("last_pin", "");
@@ -269,7 +273,9 @@ public final class MainActivity extends Activity implements SensorEventListener,
 
     @Override
     public void onToggleMode() {
-        // Mode toggled in ControllerPad
+        getSharedPreferences("controller", MODE_PRIVATE).edit()
+                .putInt("active_mode", controllerPad.getMode())
+                .apply();
     }
 
     @Override
@@ -393,6 +399,59 @@ public final class MainActivity extends Activity implements SensorEventListener,
         layout.addView(createSectionTitle("CONTROLS & CALIBRATION"));
         LinearLayout settingsCard = createCardLayout();
 
+        TextView presetLabel = new TextView(this);
+        presetLabel.setText("Controller Preset");
+        presetLabel.setTextColor(0xffcbd5e1);
+        presetLabel.setTextSize(12);
+        presetLabel.setPadding(0, 0, 0, dp(6));
+        settingsCard.addView(presetLabel);
+
+        final int[] presetModes = {ControllerPad.MODE_RACEPAD, ControllerPad.MODE_EUROTRUCK, ControllerPad.MODE_GAMEPAD};
+        final String[] presetLabels = {"🏎 Racepad", "🚛 Euro Truck", "🎮 Gamepad"};
+        LinearLayout presetRow = new LinearLayout(this);
+        presetRow.setOrientation(LinearLayout.HORIZONTAL);
+        Button[] presetBtns = new Button[presetModes.length];
+        for (int i = 0; i < presetModes.length; i++) {
+            Button pBtn = new Button(this);
+            pBtn.setText(presetLabels[i]);
+            pBtn.setTextSize(11.5f);
+            pBtn.setAllCaps(false);
+            pBtn.setPadding(dp(4), 0, dp(4), 0);
+            pBtn.setMinWidth(0);
+            pBtn.setMinimumWidth(0);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
+            if (i < presetModes.length - 1) lp.setMargins(0, 0, dp(6), 0);
+            presetRow.addView(pBtn, lp);
+            presetBtns[i] = pBtn;
+        }
+        Runnable refreshPresetStyles = () -> {
+            int curMode = controllerPad.getMode();
+            for (int i = 0; i < presetModes.length; i++) {
+                boolean selected = curMode == presetModes[i];
+                boolean isTruck = presetModes[i] == ControllerPad.MODE_EUROTRUCK;
+                GradientDrawable pillBg = new GradientDrawable();
+                pillBg.setColor(selected ? (isTruck ? 0xffb45309 : 0xff7c3aed) : 0xff120e1c);
+                pillBg.setCornerRadius(dp(8));
+                pillBg.setStroke(dp(1), selected ? (isTruck ? 0xfffbbf24 : 0xffc4b5fd) : 0xff292038);
+                presetBtns[i].setBackground(pillBg);
+                presetBtns[i].setTextColor(selected ? Color.WHITE : 0xffcbd5e1);
+            }
+        };
+        for (int i = 0; i < presetModes.length; i++) {
+            final int targetMode = presetModes[i];
+            presetBtns[i].setOnClickListener(v -> {
+                controllerPad.setMode(targetMode);
+                getSharedPreferences("controller", MODE_PRIVATE).edit()
+                        .putInt("active_mode", targetMode)
+                        .apply();
+                refreshPresetStyles.run();
+            });
+        }
+        refreshPresetStyles.run();
+        LinearLayout.LayoutParams presetLp = new LinearLayout.LayoutParams(-1, -2);
+        presetLp.setMargins(0, 0, 0, dp(10));
+        settingsCard.addView(presetRow, presetLp);
+
         Switch gyroToggle = new Switch(this);
         gyroToggle.setText("Steering Wheel Rotation");
         gyroToggle.setTextColor(Color.WHITE);
@@ -431,10 +490,13 @@ public final class MainActivity extends Activity implements SensorEventListener,
             float degOption = LOCK_DEG_OPTIONS[i];
             Button optBtn = new Button(this);
             optBtn.setText(Math.round(degOption) + "°");
-            optBtn.setTextSize(12);
+            optBtn.setTextSize(11);
             optBtn.setAllCaps(false);
+            optBtn.setPadding(0, 0, 0, 0);
+            optBtn.setMinWidth(0);
+            optBtn.setMinimumWidth(0);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, dp(36), 1f);
-            if (i < LOCK_DEG_OPTIONS.length - 1) lp.setMargins(0, 0, dp(6), 0);
+            if (i < LOCK_DEG_OPTIONS.length - 1) lp.setMargins(0, 0, dp(4), 0);
             rangeRow.addView(optBtn, lp);
             rangeBtns[i] = optBtn;
         }
@@ -538,7 +600,7 @@ public final class MainActivity extends Activity implements SensorEventListener,
         Button resetLayoutBtn = createOutlineButton("↺ Reset All Layouts to Default");
         resetLayoutBtn.setOnClickListener(v -> {
             controllerPad.resetAllLayouts();
-            dialogStatusText.setText("All Racepad & Gamepad layouts reset to default!");
+            dialogStatusText.setText("All Racepad, Euro Truck & Gamepad layouts reset to default!");
             dialogStatusText.setTextColor(0xff34d399);
         });
         settingsCard.addView(resetLayoutBtn, new LinearLayout.LayoutParams(-1, dp(40)));
@@ -1067,7 +1129,8 @@ public final class MainActivity extends Activity implements SensorEventListener,
         bb.put((byte) 'P').put((byte) 'C').put((byte) 'U').put((byte) '1');
         bb.put(sessionBytes, 0, 8);
         bb.putInt((int) (++udpSeq));
-        bb.put((byte) ("gamepad".equals(mode) ? 1 : 0));
+        byte modeByte = (byte) ("gamepad".equals(mode) ? 1 : ("eurotruck".equals(mode) ? 2 : 0));
+        bb.put(modeByte);
         bb.putFloat(steer);
         bb.putFloat(steerDeg);
         bb.putFloat(finite(throttle));

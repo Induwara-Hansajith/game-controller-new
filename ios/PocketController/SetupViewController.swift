@@ -12,11 +12,13 @@ final class SetupViewController: UIViewController {
     var gyroEnabled = true
     var sensorAvailable = true
     var wheelMaxDeg: Float = 90
+    var selectedMode = ControllerPadView.modeRacepad
     var responseProfile: ResponseProfile = .f1Crisp
     var instantTapPedals = false
 
     var onConnectTapped: ((_ host: String, _ pin: String) -> Void)?
     var onDisconnectTapped: (() -> Void)?
+    var onModeChanged: ((Int) -> Void)?
     var onGyroToggled: ((Bool) -> Void)?
     var onWheelMaxChanged: ((Float) -> Void)?
     var onProfileChanged: ((ResponseProfile) -> Void)?
@@ -31,9 +33,15 @@ final class SetupViewController: UIViewController {
     private let quickBtn = UIButton(type: .system)
     private let connectBtn = UIButton(type: .system)
     private let statusLabel = UILabel()
+    private var presetButtons: [UIButton] = []
     private var lockButtons: [UIButton] = []
     private var profileButtons: [UIButton] = []
-    private let lockOptions: [Float] = [45, 60, 90, 135, 180]
+    private let presetOptions: [(mode: Int, title: String)] = [
+        (ControllerPadView.modeRacepad, "🏎 Racepad"),
+        (ControllerPadView.modeEuroTruck, "🚛 Euro Truck"),
+        (ControllerPadView.modeGamepad, "🎮 Gamepad"),
+    ]
+    private let lockOptions: [Float] = [45, 60, 90, 135, 180, 360, 450]
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -136,6 +144,22 @@ final class SetupViewController: UIViewController {
         stack.addArrangedSubview(sectionLabel("CONTROLS & CALIBRATION"))
         let ctrlBox = innerCard()
 
+        ctrlBox.addArrangedSubview(subLabel("Controller Preset"))
+        let presetRow = UIStackView()
+        presetRow.distribution = .fillEqually
+        presetRow.spacing = 6
+        presetButtons = presetOptions.map { opt in
+            let btn = UIButton(type: .system)
+            btn.setTitle(opt.title, for: .normal)
+            btn.tag = opt.mode
+            btn.heightAnchor.constraint(equalToConstant: 34).isActive = true
+            btn.addTarget(self, action: #selector(presetTapped(_:)), for: .touchUpInside)
+            presetRow.addArrangedSubview(btn)
+            return btn
+        }
+        ctrlBox.addArrangedSubview(presetRow)
+        refreshPresetButtons()
+
         let gyroSwitch = UISwitch()
         gyroSwitch.isOn = gyroEnabled
         gyroSwitch.isEnabled = sensorAvailable
@@ -155,10 +179,12 @@ final class SetupViewController: UIViewController {
         ctrlBox.addArrangedSubview(subLabel("Wheel Lock Range (each side)"))
         let lockRow = UIStackView()
         lockRow.distribution = .fillEqually
-        lockRow.spacing = 6
+        lockRow.spacing = 4
         lockButtons = lockOptions.enumerated().map { idx, deg in
             let btn = UIButton(type: .system)
             btn.setTitle("\(Int(deg))°", for: .normal)
+            btn.titleLabel?.adjustsFontSizeToFitWidth = true
+            btn.titleLabel?.minimumScaleFactor = 0.72
             btn.tag = idx
             btn.heightAnchor.constraint(equalToConstant: 34).isActive = true
             btn.addTarget(self, action: #selector(lockTapped(_:)), for: .touchUpInside)
@@ -241,10 +267,28 @@ final class SetupViewController: UIViewController {
         }
     }
 
+    private func refreshPresetButtons() {
+        for btn in presetButtons {
+            let sel = btn.tag == selectedMode
+            let isTruck = btn.tag == ControllerPadView.modeEuroTruck
+            if sel && isTruck {
+                btn.backgroundColor = UIColor(hex: 0xb45309)
+                btn.setTitleColor(.white, for: .normal)
+                btn.titleLabel?.font = .systemFont(ofSize: 11.5, weight: .semibold)
+                btn.layer.cornerRadius = 8
+                btn.layer.borderWidth = 1
+                btn.layer.borderColor = UIColor(hex: 0xfbbf24).cgColor
+            } else {
+                styleChoicePill(btn, selected: sel)
+            }
+        }
+    }
+
     private func refreshLockButtons() {
         for (i, btn) in lockButtons.enumerated() {
             let sel = abs(wheelMaxDeg - lockOptions[i]) < 1
             styleChoicePill(btn, selected: sel)
+            btn.titleLabel?.font = .systemFont(ofSize: 10.5, weight: .semibold)
         }
     }
 
@@ -286,6 +330,12 @@ final class SetupViewController: UIViewController {
         onConnectTapped?(host, pin)
     }
 
+    @objc private func presetTapped(_ sender: UIButton) {
+        selectedMode = sender.tag
+        refreshPresetButtons()
+        onModeChanged?(selectedMode)
+    }
+
     @objc private func gyroChanged(_ sender: UISwitch) {
         gyroEnabled = sender.isOn && sensorAvailable
         onGyroToggled?(gyroEnabled)
@@ -323,7 +373,7 @@ final class SetupViewController: UIViewController {
 
     @objc private func resetTapped() {
         onResetLayoutsTapped?()
-        updateConnectionUi(status: "All Racepad & Gamepad layouts reset to default!", color: UIColor(hex: 0x34d399), active: isConnectedOrRetrying)
+        updateConnectionUi(status: "All Racepad, Euro Truck & Gamepad layouts reset to default!", color: UIColor(hex: 0x34d399), active: isConnectedOrRetrying)
     }
 
     private func sectionLabel(_ text: String) -> UILabel {

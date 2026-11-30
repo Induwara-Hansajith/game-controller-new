@@ -410,7 +410,7 @@
       </div>
       <div class="badge-bar">
         <div class="tag">
-          <span style="color:#a78bfa;font-family:'JetBrains Mono';font-size:11px">v0.1.0-beta.8</span>
+          <span style="color:#a78bfa;font-family:'JetBrains Mono';font-size:11px">v0.1.0-beta.9</span>
         </div>
         <div class="tag">
           <span id="dot" class="pulse-dot"></span>
@@ -464,7 +464,7 @@
           </select>
           <div id="vjoyStatus" style="font-size:14px;font-weight:600;color:#f8fafc;margin-top:10px">Checking controller drivers…</div>
           <p id="vjoyDetails" style="font-size:12px;color:var(--muted);margin-top:6px;line-height:1.5">
-            Auto selects XInput for Gamepad mode and vJoy for Racepad mode when available. vJoy maps clutch and handbrake to RX/RY and uses the POV hat for D-pad.
+            Auto selects XInput for Gamepad mode and vJoy for Racepad / Euro Truck modes when available. vJoy maps clutch and handbrake to RX/RY and uses the POV hat for D-pad.
           </p>
         </div>
         <p style="margin-top:14px;font-size:12px;color:#64748b;line-height:1.4">
@@ -547,15 +547,17 @@
     </div>
 
     <footer>
-      <span>Pocket Controller v0.1.0-beta.8 · Local UDP/TCP Low-Latency Protocol</span>
+      <span>Pocket Controller v0.1.0-beta.9 · Local UDP/TCP Low-Latency Protocol</span>
       <span>Low Latency Touch & Tilt Emulation</span>
     </footer>
   </div>
 
   <script>
-    const BTN_LABELS = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'BACK', 'START', 'PIT', 'HORN', 'LIGHT', 'WIPER', 'IGN', 'NITRO', 'CRUISE', 'H-BRK'];
+    const STD_BTN_LABELS = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'BACK', 'START', 'PIT', 'HORN', 'LIGHT', 'WIPER', 'IGN', 'NITRO', 'CRUISE', 'H-BRK'];
+    const TRUCK_BTN_LABELS = ['TRAIL', 'IND R', 'IND L', 'H-BM', 'SHFT-', 'SHFT+', 'RET-', 'RET+', 'BEACN', 'HORN', 'LIGHT', 'WIPER', 'IGN', 'HAZRD', 'CRUSE', 'PARK'];
+    let lastWebBtnMode = '';
     const cluster = document.getElementById('buttonCluster');
-    const btnElements = BTN_LABELS.map((label, idx) => {
+    const btnElements = STD_BTN_LABELS.map((label, idx) => {
       const el = document.createElement('div');
       el.className = 'btn-key';
       el.innerHTML = `<span>${label}</span><span class="btn-sub">${idx+1}</span>`;
@@ -656,7 +658,17 @@
         const ry = Math.max(-1, Math.min(1, parseFloat(data.ry) || 0));
         const lt = Math.max(0, Math.min(1, parseFloat(data.lt) || 0));
         const rt = Math.max(0, Math.min(1, parseFloat(data.rt) || 0));
-        document.getElementById('inputMode').innerText = `${String(data.controller_mode || 'racepad').toUpperCase()} INPUT`;
+        const ctrlMode = String(data.controller_mode || 'racepad').toLowerCase();
+        const modeEl = document.getElementById('inputMode');
+        modeEl.innerText = `${ctrlMode === 'eurotruck' ? 'EURO TRUCK' : ctrlMode.toUpperCase()} INPUT`;
+        modeEl.style.color = ctrlMode === 'eurotruck' ? 'var(--amber)' : 'var(--cyan)';
+        if (lastWebBtnMode !== ctrlMode) {
+          lastWebBtnMode = ctrlMode;
+          const labels = ctrlMode === 'eurotruck' ? TRUCK_BTN_LABELS : STD_BTN_LABELS;
+          btnElements.forEach((btn, idx) => {
+            btn.innerHTML = `<span>${labels[idx]}</span><span class="btn-sub">${idx+1}</span>`;
+          });
+        }
         document.getElementById('leftStick').innerText = `Left stick ${lx.toFixed(2)}, ${ly.toFixed(2)}`;
         document.getElementById('rightStick').innerText = `Right stick ${rx.toFixed(2)}, ${ry.toFixed(2)}`;
         document.getElementById('triggerReadout').innerText = `LT ${Math.round(lt * 100)}% / RT ${Math.round(rt * 100)}%`;

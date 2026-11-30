@@ -10,6 +10,7 @@ import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.os.Build;
+import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.view.HapticFeedbackConstants;
@@ -29,9 +30,12 @@ import java.util.concurrent.Executors;
 public final class ControllerPad extends View {
     public static final int MODE_RACEPAD = 0;
     public static final int MODE_GAMEPAD = 1;
+    public static final int MODE_EUROTRUCK = 2;
     public static final int LAYOUT_RACEPAD = 0;
     public static final int LAYOUT_GAMEPAD = 1;
     public static final int LAYOUT_RACEPAD_GYRO = 2;
+    public static final int LAYOUT_EUROTRUCK = 3;
+    public static final int LAYOUT_EUROTRUCK_GYRO = 4;
 
     private static final float MIN_SCALE = 0.55f;
     private static final float MAX_SCALE = 2.0f;
@@ -44,6 +48,9 @@ public final class ControllerPad extends View {
     private static final int KIND_TRIGGER = 6;
     private static final int KIND_PILL_BTN = 7;
     private static final int KIND_CIRCLE_BTN = 8;
+    private static final int KIND_PADDLE_L = 9;
+    private static final int KIND_PADDLE_R = 10;
+    private static final int KIND_SHIFTER = 11;
 
     public interface Listener {
         void onInputChanged(
@@ -125,6 +132,8 @@ public final class ControllerPad extends View {
     private final List<ControlItem> raceItems = new ArrayList<>();
     private final List<ControlItem> raceGyroItems = new ArrayList<>();
     private final List<ControlItem> gpItems = new ArrayList<>();
+    private final List<ControlItem> euroTruckItems = new ArrayList<>();
+    private final List<ControlItem> euroTruckGyroItems = new ArrayList<>();
 
     // Edit Mode state
     private boolean editMode = false;
@@ -150,6 +159,12 @@ public final class ControllerPad extends View {
     private int steerPointerId = MotionEvent.INVALID_POINTER_ID;
     private int leftStickPointerId = MotionEvent.INVALID_POINTER_ID;
     private int rightStickPointerId = MotionEvent.INVALID_POINTER_ID;
+    private int shifterPointerId = MotionEvent.INVALID_POINTER_ID;
+    private float shifterKnobOffset = 0f;
+    private boolean shifterArmed = true;
+    private int truckGear = 0; // -1=R, 0=N, 1..12=gears
+    private int shifterPulseSlot = -1;
+    private long shifterPulseUntilMs = 0L;
     private boolean blendingFromTouch = false;
     private float lastTouchAngleDeg = 0f;
     private float lastTouchX = 0f;
@@ -173,8 +188,17 @@ public final class ControllerPad extends View {
     private boolean dpadLeft = false;
     private boolean dpadRight = false;
 
+    private final boolean[] touchButtons = new boolean[16];
     private final boolean[] buttons = new boolean[16];
     private final boolean[] displayedButtons = new boolean[16];
+
+    private final Runnable shifterPulseClearTask = () -> {
+        if (SystemClock.uptimeMillis() < shifterPulseUntilMs) return;
+        shifterPulseSlot = -1;
+        syncOutputButtons();
+        notifyInputChanged();
+        postInvalidateOnAnimation();
+    };
 
     private static final int COLOR_BG = 0xff07050b;
     private static final int COLOR_PANEL = 0xff120e1c;
@@ -184,6 +208,8 @@ public final class ControllerPad extends View {
     private static final int COLOR_THROTTLE = 0xff10b981;
     private static final int COLOR_BRAKE = 0xfff43f5e;
     private static final int COLOR_CLUTCH = 0xfff59e0b;
+    private static final int COLOR_TRUCK_AMBER = 0xfff59e0b;
+    private static final int COLOR_TRUCK_TEAL = 0xff14b8a6;
     private static final int COLOR_TEXT_MUTED = 0xff94a3b8;
 
     public ControllerPad(Context context) {
@@ -272,16 +298,78 @@ public final class ControllerPad extends View {
         gpItems.add(new ControlItem("btn_x", "X", KIND_CIRCLE_BTN, 2, 0xff06b6d4, 0, 0.792f, 0.495f));
         gpItems.add(new ControlItem("btn_b", "B", KIND_CIRCLE_BTN, 1, 0xfff43f5e, 0, 0.928f, 0.495f));
         gpItems.add(new ControlItem("btn_a", "A", KIND_CIRCLE_BTN, 0, 0xff10b981, 0, 0.86f, 0.66f));
+
+        euroTruckItems.clear();
+        euroTruckItems.add(new ControlItem("blink_l", "◀ BLINK", KIND_PADDLE_L, 2, COLOR_TRUCK_AMBER, 0xfffde68a, 0.085f, 0.145f));
+        euroTruckItems.add(new ControlItem("blink_r", "BLINK ▶", KIND_PADDLE_R, 1, COLOR_TRUCK_AMBER, 0xfffde68a, 0.310f, 0.145f));
+        euroTruckItems.add(new ControlItem("ret_dn", "RET −", KIND_PADDLE_L, 6, COLOR_TRUCK_TEAL, 0xff99f6e4, 0.085f, 0.855f));
+        euroTruckItems.add(new ControlItem("ret_up", "RET +", KIND_PADDLE_R, 7, COLOR_TRUCK_TEAL, 0xff99f6e4, 0.310f, 0.855f));
+        euroTruckItems.add(new ControlItem("wheel", "TRUCK WHEEL", KIND_WHEEL, -1, COLOR_TRUCK_AMBER, 0, 0.198f, 0.50f));
+
+        euroTruckItems.add(new ControlItem("clutch", "CLUTCH", KIND_PEDAL, -1, COLOR_CLUTCH, 0xffb45309, 0.405f, 0.39f));
+        euroTruckItems.add(new ControlItem("brake", "BRAKE", KIND_PEDAL, -1, COLOR_BRAKE, 0xffbe123c, 0.488f, 0.39f));
+        euroTruckItems.add(new ControlItem("gas", "GAS", KIND_PEDAL, -1, COLOR_THROTTLE, 0xff047857, 0.571f, 0.39f));
+        euroTruckItems.add(new ControlItem("dpad", "LOOK", KIND_DPAD, -1, COLOR_TRUCK_AMBER, 0, 0.488f, 0.865f));
+
+        euroTruckItems.add(new ControlItem("ign", "ENGINE", KIND_PILL_BTN, 12, COLOR_TRUCK_AMBER, 0xfffde68a, 0.672f, 0.17f));
+        euroTruckItems.add(new ControlItem("cruise", "CRUISE", KIND_PILL_BTN, 14, COLOR_TRUCK_TEAL, 0xff99f6e4, 0.768f, 0.17f));
+        euroTruckItems.add(new ControlItem("lights", "LIGHTS", KIND_PILL_BTN, 10, COLOR_TRUCK_AMBER, 0xfffde68a, 0.672f, 0.335f));
+        euroTruckItems.add(new ControlItem("high_beam", "HI-BEAM", KIND_PILL_BTN, 3, COLOR_CYAN, 0xffbae6fd, 0.768f, 0.335f));
+        euroTruckItems.add(new ControlItem("wipers", "WIPER", KIND_PILL_BTN, 11, COLOR_CYAN, 0xffbae6fd, 0.672f, 0.50f));
+        euroTruckItems.add(new ControlItem("hazard", "HAZARD", KIND_PILL_BTN, 13, COLOR_BRAKE, 0xfffda4af, 0.768f, 0.50f));
+        euroTruckItems.add(new ControlItem("horn", "AIR HORN", KIND_PILL_BTN, 9, COLOR_TRUCK_AMBER, 0xfffde68a, 0.672f, 0.665f));
+        euroTruckItems.add(new ControlItem("beacon", "BEACON", KIND_PILL_BTN, 8, COLOR_TRUCK_AMBER, 0xfffde68a, 0.768f, 0.665f));
+        euroTruckItems.add(new ControlItem("trailer", "TRAILER", KIND_PILL_BTN, 0, COLOR_THROTTLE, 0xffa7f3d0, 0.672f, 0.83f));
+        euroTruckItems.add(new ControlItem("park", "PARK BRK", KIND_PILL_BTN, 15, COLOR_BRAKE, 0xfffda4af, 0.768f, 0.83f));
+        euroTruckItems.add(new ControlItem("shifter", "SHIFTER", KIND_SHIFTER, -1, COLOR_TRUCK_AMBER, COLOR_TRUCK_TEAL, 0.905f, 0.50f));
+
+        euroTruckGyroItems.clear();
+        euroTruckGyroItems.add(new ControlItem("blink_l", "◀ BLINK", KIND_PADDLE_L, 2, COLOR_TRUCK_AMBER, 0xfffde68a, 0.085f, 0.11f));
+        euroTruckGyroItems.add(new ControlItem("ret_dn", "RET −", KIND_PADDLE_L, 6, COLOR_TRUCK_TEAL, 0xff99f6e4, 0.215f, 0.11f));
+        euroTruckGyroItems.add(new ControlItem("ret_up", "RET +", KIND_PADDLE_R, 7, COLOR_TRUCK_TEAL, 0xff99f6e4, 0.425f, 0.11f));
+        euroTruckGyroItems.add(new ControlItem("blink_r", "BLINK ▶", KIND_PADDLE_R, 1, COLOR_TRUCK_AMBER, 0xfffde68a, 0.555f, 0.11f));
+
+        euroTruckGyroItems.add(new ControlItem("brake", "BRAKE", KIND_PEDAL, -1, COLOR_BRAKE, 0xffbe123c, 0.125f, 0.48f));
+        euroTruckGyroItems.add(new ControlItem("clutch", "CLUTCH", KIND_PEDAL, -1, COLOR_CLUTCH, 0xffb45309, 0.320f, 0.48f));
+        euroTruckGyroItems.add(new ControlItem("gas", "GAS", KIND_PEDAL, -1, COLOR_THROTTLE, 0xff047857, 0.515f, 0.48f));
+        euroTruckGyroItems.add(new ControlItem("dpad", "LOOK", KIND_DPAD, -1, COLOR_TRUCK_AMBER, 0, 0.320f, 0.88f));
+
+        euroTruckGyroItems.add(new ControlItem("ign", "ENGINE", KIND_PILL_BTN, 12, COLOR_TRUCK_AMBER, 0xfffde68a, 0.672f, 0.17f));
+        euroTruckGyroItems.add(new ControlItem("cruise", "CRUISE", KIND_PILL_BTN, 14, COLOR_TRUCK_TEAL, 0xff99f6e4, 0.768f, 0.17f));
+        euroTruckGyroItems.add(new ControlItem("lights", "LIGHTS", KIND_PILL_BTN, 10, COLOR_TRUCK_AMBER, 0xfffde68a, 0.672f, 0.335f));
+        euroTruckGyroItems.add(new ControlItem("high_beam", "HI-BEAM", KIND_PILL_BTN, 3, COLOR_CYAN, 0xffbae6fd, 0.768f, 0.335f));
+        euroTruckGyroItems.add(new ControlItem("wipers", "WIPER", KIND_PILL_BTN, 11, COLOR_CYAN, 0xffbae6fd, 0.672f, 0.50f));
+        euroTruckGyroItems.add(new ControlItem("hazard", "HAZARD", KIND_PILL_BTN, 13, COLOR_BRAKE, 0xfffda4af, 0.768f, 0.50f));
+        euroTruckGyroItems.add(new ControlItem("horn", "AIR HORN", KIND_PILL_BTN, 9, COLOR_TRUCK_AMBER, 0xfffde68a, 0.672f, 0.665f));
+        euroTruckGyroItems.add(new ControlItem("beacon", "BEACON", KIND_PILL_BTN, 8, COLOR_TRUCK_AMBER, 0xfffde68a, 0.768f, 0.665f));
+        euroTruckGyroItems.add(new ControlItem("trailer", "TRAILER", KIND_PILL_BTN, 0, COLOR_THROTTLE, 0xffa7f3d0, 0.672f, 0.83f));
+        euroTruckGyroItems.add(new ControlItem("park", "PARK BRK", KIND_PILL_BTN, 15, COLOR_BRAKE, 0xfffda4af, 0.768f, 0.83f));
+        euroTruckGyroItems.add(new ControlItem("shifter", "SHIFTER", KIND_SHIFTER, -1, COLOR_TRUCK_AMBER, COLOR_TRUCK_TEAL, 0.905f, 0.50f));
+    }
+
+    private boolean isWheelMode() {
+        return currentMode == MODE_RACEPAD || currentMode == MODE_EUROTRUCK;
+    }
+
+    private String currentModeString() {
+        if (currentMode == MODE_GAMEPAD) return "gamepad";
+        if (currentMode == MODE_EUROTRUCK) return "eurotruck";
+        return "racepad";
     }
 
     private int activeLayoutId() {
         if (currentMode == MODE_GAMEPAD) return LAYOUT_GAMEPAD;
+        if (currentMode == MODE_EUROTRUCK) {
+            return gyroEnabled ? LAYOUT_EUROTRUCK_GYRO : LAYOUT_EUROTRUCK;
+        }
         return gyroEnabled ? LAYOUT_RACEPAD_GYRO : LAYOUT_RACEPAD;
     }
 
     private List<ControlItem> itemsForMode(int layoutId) {
         if (layoutId == LAYOUT_GAMEPAD) return gpItems;
         if (layoutId == LAYOUT_RACEPAD_GYRO) return raceGyroItems;
+        if (layoutId == LAYOUT_EUROTRUCK) return euroTruckItems;
+        if (layoutId == LAYOUT_EUROTRUCK_GYRO) return euroTruckGyroItems;
         return raceItems;
     }
 
@@ -394,13 +482,18 @@ public final class ControllerPad extends View {
         resetLayout(LAYOUT_RACEPAD);
         resetLayout(LAYOUT_RACEPAD_GYRO);
         resetLayout(LAYOUT_GAMEPAD);
+        resetLayout(LAYOUT_EUROTRUCK);
+        resetLayout(LAYOUT_EUROTRUCK_GYRO);
     }
 
     private void notifyLayoutChanged(int layoutId) {
         if (listener != null) {
-            String modeName = layoutId == LAYOUT_GAMEPAD
-                    ? "gamepad"
-                    : (layoutId == LAYOUT_RACEPAD_GYRO ? "racepad_gyro" : "racepad");
+            String modeName;
+            if (layoutId == LAYOUT_GAMEPAD) modeName = "gamepad";
+            else if (layoutId == LAYOUT_RACEPAD_GYRO) modeName = "racepad_gyro";
+            else if (layoutId == LAYOUT_EUROTRUCK) modeName = "eurotruck";
+            else if (layoutId == LAYOUT_EUROTRUCK_GYRO) modeName = "eurotruck_gyro";
+            else modeName = "racepad";
             listener.onLayoutChanged(modeName, exportLayoutJson(layoutId));
         }
     }
@@ -424,7 +517,7 @@ public final class ControllerPad extends View {
     }
 
     public void setWheelMaxDeg(float maxDeg) {
-        this.wheelMaxDeg = clamp(maxDeg, 30f, 360f);
+        this.wheelMaxDeg = clamp(maxDeg, 30f, 540f);
         this.touchWheelDeg = clamp(this.touchWheelDeg, -this.wheelMaxDeg, this.wheelMaxDeg);
         this.displayWheelDeg = clamp(this.displayWheelDeg, -this.wheelMaxDeg, this.wheelMaxDeg);
         postInvalidateOnAnimation();
@@ -485,10 +578,16 @@ public final class ControllerPad extends View {
             case KIND_STICK_R:
                 return Math.min(w * 0.092f, ph * 0.195f) * 0.90f;
             case KIND_DPAD:
-                return currentMode == MODE_RACEPAD
-                        ? Math.min(dp(17.5f), ph * 0.068f)
-                        : Math.min(dp(22.5f), ph * 0.082f);
+                if (currentMode == MODE_RACEPAD) return Math.min(dp(17.5f), ph * 0.068f);
+                if (currentMode == MODE_EUROTRUCK) return Math.min(dp(20.5f), ph * 0.075f);
+                return Math.min(dp(22.5f), ph * 0.082f);
             case KIND_PEDAL:
+                if (currentMode == MODE_EUROTRUCK) {
+                    if (gyroEnabled && ("brake".equals(item.id) || "gas".equals(item.id))) {
+                        return w * 0.082f;
+                    }
+                    return gyroEnabled ? w * 0.048f : w * 0.035f;
+                }
                 if (currentMode == MODE_RACEPAD && gyroEnabled && ("brake".equals(item.id) || "gas".equals(item.id))) {
                     return w * 0.098f;
                 }
@@ -498,6 +597,11 @@ public final class ControllerPad extends View {
             case KIND_CIRCLE_BTN:
                 if ("guide".equals(item.id)) return dp(17);
                 return Math.min(w * 0.045f, ph * 0.095f);
+            case KIND_PADDLE_L:
+            case KIND_PADDLE_R:
+                return clamp(w * 0.056f, dp(36), dp(52));
+            case KIND_SHIFTER:
+                return clamp(w * 0.064f, dp(42), dp(62));
             case KIND_PILL_BTN:
             default:
                 if ("gear_down".equals(item.id) || "gear_up".equals(item.id)) return w * 0.095f;
@@ -505,6 +609,7 @@ public final class ControllerPad extends View {
                 if ("cam".equals(item.id) || "map".equals(item.id)) return clamp(w * 0.036f, dp(20), dp(28));
                 if ("view".equals(item.id) || "menu".equals(item.id)) return dp(27);
                 if ("l3".equals(item.id) || "r3".equals(item.id)) return dp(24);
+                if (currentMode == MODE_EUROTRUCK) return clamp(w * 0.043f, dp(30), dp(42));
                 return clamp(w * 0.046f, dp(25), dp(38));
         }
     }
@@ -519,9 +624,17 @@ public final class ControllerPad extends View {
             case KIND_CIRCLE_BTN:
                 return baseHalfW(item, w, h);
             case KIND_PEDAL:
+                if (currentMode == MODE_EUROTRUCK) {
+                    return gyroEnabled ? ph * 0.24f : ph * 0.27f;
+                }
                 return ph * 0.34f;
             case KIND_TRIGGER:
                 return dp(16);
+            case KIND_PADDLE_L:
+            case KIND_PADDLE_R:
+                return dp(19.5f);
+            case KIND_SHIFTER:
+                return ph * 0.39f;
             case KIND_PILL_BTN:
             default:
                 if ("gear_down".equals(item.id) || "gear_up".equals(item.id)) return dp(17);
@@ -530,6 +643,7 @@ public final class ControllerPad extends View {
                         || "l3".equals(item.id) || "r3".equals(item.id)) {
                     return dp(15);
                 }
+                if (currentMode == MODE_EUROTRUCK) return dp(15.5f);
                 return dp(13.5f);
         }
     }
@@ -577,7 +691,7 @@ public final class ControllerPad extends View {
             drawTopHud(canvas, w);
         }
 
-        if (!editMode && currentMode == MODE_RACEPAD) {
+        if (!editMode && isWheelMode()) {
             updateSteeringAnimation();
         }
 
@@ -646,11 +760,15 @@ public final class ControllerPad extends View {
         float modeW = Math.min(clamp(w * 0.24f, dp(122), dp(170)), Math.max(dp(98), availCenter));
         float modeL = badgeR + (editL - badgeR - modeW) / 2f;
         rectTmp.set(modeL, top, modeL + modeW, top + barH);
-        drawPill(canvas, rectTmp, 0xff1e182a, COLOR_ACCENT);
-        if (currentMode == MODE_RACEPAD && gyroEnabled) {
+        int modeStroke = currentMode == MODE_EUROTRUCK ? COLOR_TRUCK_AMBER : COLOR_ACCENT;
+        int modeFill = currentMode == MODE_EUROTRUCK ? 0xff22190c : 0xff1e182a;
+        int modeTextCol = currentMode == MODE_EUROTRUCK ? 0xfffde68a : 0xffe9d5ff;
+        drawPill(canvas, rectTmp, modeFill, modeStroke);
+        if (isWheelMode() && gyroEnabled) {
             int deg = Math.round(displayWheelDeg);
             String degText = (deg > 0 ? "+" : "") + deg + "°";
-            drawText(canvas, "🏎 RACE · " + degText, rectTmp.centerX(), top + barH / 2f + dp(1.5f), 10.2f, 0xffe9d5ff, Paint.Align.CENTER, true);
+            String tag = currentMode == MODE_EUROTRUCK ? "🚛 ETS · " : "🏎 RACE · ";
+            drawText(canvas, tag + degText, rectTmp.centerX(), top + barH / 2f + dp(1.5f), 10.2f, modeTextCol, Paint.Align.CENTER, true);
             float trackL = modeL + dp(16);
             float trackR = modeL + modeW - dp(16);
             float trackY = top + barH - dp(6);
@@ -663,15 +781,17 @@ public final class ControllerPad extends View {
             float steerVal = clamp(displayWheelDeg / Math.max(1f, wheelMaxDeg), -1f, 1f);
             float tipX = midX + steerVal * (trackR - midX);
             if (Math.abs(steerVal) > 0.02f) {
-                paint.setColor(Math.abs(steerVal) > 0.72f ? COLOR_CYAN : COLOR_ACCENT);
+                paint.setColor(Math.abs(steerVal) > 0.72f ? COLOR_CYAN : modeStroke);
                 canvas.drawLine(midX, trackY, tipX, trackY, paint);
             }
             paint.setStyle(Paint.Style.FILL);
             paint.setColor(0xfff59e0b);
             canvas.drawCircle(midX, trackY, dp(1.8f), paint);
         } else {
-            String modeName = currentMode == MODE_RACEPAD ? "🏎 RACEPAD" : "🎮 GAMEPAD";
-            drawText(canvas, modeName, rectTmp.centerX(), top + barH / 2f + dp(3.5f), 11f, 0xffe9d5ff, Paint.Align.CENTER, true);
+            String modeName = currentMode == MODE_EUROTRUCK
+                    ? "🚛 EURO TRUCK"
+                    : (currentMode == MODE_RACEPAD ? "🏎 RACEPAD" : "🎮 GAMEPAD");
+            drawText(canvas, modeName, rectTmp.centerX(), top + barH / 2f + dp(3.5f), 10.8f, modeTextCol, Paint.Align.CENTER, true);
         }
 
         // Right Pills: Edit, Center, Setup
@@ -726,7 +846,12 @@ public final class ControllerPad extends View {
             title = selectedItem.label + " · " + Math.round(selectedItem.scale * 100f) + "%";
             titleColor = 0xff38bdf8;
         } else {
-            title = "EDIT " + (currentMode == MODE_GAMEPAD ? "GAMEPAD" : (gyroEnabled ? "RACEPAD (GYRO)" : "RACEPAD (WHEEL)")) + " · DRAG OR PINCH";
+            String layoutTitle = currentMode == MODE_GAMEPAD
+                    ? "GAMEPAD"
+                    : (currentMode == MODE_EUROTRUCK
+                            ? (gyroEnabled ? "EURO TRUCK (GYRO)" : "EURO TRUCK (WHEEL)")
+                            : (gyroEnabled ? "RACEPAD (GYRO)" : "RACEPAD (WHEEL)"));
+            title = "EDIT " + layoutTitle + " · DRAG OR PINCH";
             titleColor = 0xffe9d5ff;
         }
         rectTmp.set(dp(10), top, r[0] - dp(8), top + barH);
@@ -792,6 +917,15 @@ public final class ControllerPad extends View {
             }
             case KIND_CIRCLE_BTN:
                 drawCircleButton(canvas, cx, cy, hw, item.label, item.buttonSlot, item.accentColor, s);
+                break;
+            case KIND_PADDLE_L:
+                drawPaddle(canvas, item, cx, cy, hw, hh, true, s);
+                break;
+            case KIND_PADDLE_R:
+                drawPaddle(canvas, item, cx, cy, hw, hh, false, s);
+                break;
+            case KIND_SHIFTER:
+                drawShifter(canvas, item, cx, cy, hw, hh, s);
                 break;
             case KIND_PILL_BTN:
             default: {
@@ -953,9 +1087,16 @@ public final class ControllerPad extends View {
             this.steer = 0f;
             notifyInputChanged();
         }
+
+        if (shifterPointerId == MotionEvent.INVALID_POINTER_ID && Math.abs(shifterKnobOffset) > 0.01f) {
+            shifterKnobOffset *= (float) Math.exp(-dt * 22f);
+            if (Math.abs(shifterKnobOffset) <= 0.02f) shifterKnobOffset = 0f;
+            postInvalidateOnAnimation();
+        }
     }
 
     private void drawSteeringGauge(Canvas canvas, float cx, float cy, float radius, float s) {
+        boolean isTruck = currentMode == MODE_EUROTRUCK;
         float steerVal = clamp(displayWheelDeg / Math.max(1f, wheelMaxDeg), -1f, 1f);
         float arcHalf = Math.min(135f, wheelMaxDeg);
 
@@ -967,8 +1108,9 @@ public final class ControllerPad extends View {
         canvas.drawArc(arcRectTmp, 270f - arcHalf, arcHalf * 2f, false, paint);
 
         float sweep = steerVal * arcHalf;
+        int activeStroke = isTruck ? COLOR_TRUCK_AMBER : COLOR_ACCENT;
         if (Math.abs(sweep) > 0.5f) {
-            paint.setColor(steeringTouch ? 0xffa855f7 : (Math.abs(steerVal) > 0.72f ? 0xff38bdf8 : COLOR_ACCENT));
+            paint.setColor(steeringTouch ? (isTruck ? 0xfffbbf24 : 0xffa855f7) : (Math.abs(steerVal) > 0.72f ? 0xff38bdf8 : activeStroke));
             canvas.drawArc(arcRectTmp, 270f, sweep, false, paint);
         }
 
@@ -990,9 +1132,9 @@ public final class ControllerPad extends View {
             );
         }
 
-        float rimR = radius * 0.76f;
-        float rimThick = Math.max(dp(9), radius * 0.135f);
-        float hubR = radius * 0.27f;
+        float rimR = radius * (isTruck ? 0.78f : 0.76f);
+        float rimThick = Math.max(dp(9), radius * (isTruck ? 0.125f : 0.135f));
+        float hubR = radius * (isTruck ? 0.30f : 0.27f);
 
         canvas.save();
         canvas.rotate(displayWheelDeg, cx, cy);
@@ -1002,37 +1144,47 @@ public final class ControllerPad extends View {
         paint.setColor(0xff050308);
         canvas.drawCircle(cx, cy + dp(1.5f), rimR, paint);
 
-        drawTaperedSpoke(canvas, cx, cy, rimR * 0.94f, hubR * 0.7f, 188f, dp(10) * s, dp(14) * s);
-        drawTaperedSpoke(canvas, cx, cy, rimR * 0.94f, hubR * 0.7f, -8f, dp(10) * s, dp(14) * s);
-        drawTaperedSpoke(canvas, cx, cy, rimR * 0.94f, hubR * 0.7f, 90f, dp(12) * s, dp(17) * s);
+        if (isTruck) {
+            drawTaperedSpoke(canvas, cx, cy, rimR * 0.94f, hubR * 0.72f, 198f, dp(10) * s, dp(14) * s);
+            drawTaperedSpoke(canvas, cx, cy, rimR * 0.94f, hubR * 0.72f, -18f, dp(10) * s, dp(14) * s);
+            drawTaperedSpoke(canvas, cx, cy, rimR * 0.94f, hubR * 0.72f, 118f, dp(10) * s, dp(14) * s);
+            drawTaperedSpoke(canvas, cx, cy, rimR * 0.94f, hubR * 0.72f, 62f, dp(10) * s, dp(14) * s);
+        } else {
+            drawTaperedSpoke(canvas, cx, cy, rimR * 0.94f, hubR * 0.7f, 188f, dp(10) * s, dp(14) * s);
+            drawTaperedSpoke(canvas, cx, cy, rimR * 0.94f, hubR * 0.7f, -8f, dp(10) * s, dp(14) * s);
+            drawTaperedSpoke(canvas, cx, cy, rimR * 0.94f, hubR * 0.7f, 90f, dp(12) * s, dp(17) * s);
+        }
 
         paint.setStyle(Paint.Style.STROKE);
         paint.setStrokeWidth(rimThick);
-        paint.setColor(0xff1a1524);
+        paint.setColor(isTruck ? 0xff1b1d24 : 0xff1a1524);
         canvas.drawCircle(cx, cy, rimR, paint);
 
         paint.setStrokeWidth(dp(1.8f));
-        paint.setColor(steeringTouch ? 0xffc084fc : (Math.abs(steerVal) > 0.04f ? 0xff7c3aed : 0xff463761));
+        int rimHiColor = isTruck
+                ? (steeringTouch ? 0xfffbbf24 : (Math.abs(steerVal) > 0.04f ? 0xffd97706 : 0xff4b3e28))
+                : (steeringTouch ? 0xffc084fc : (Math.abs(steerVal) > 0.04f ? 0xff7c3aed : 0xff463761));
+        paint.setColor(rimHiColor);
         canvas.drawCircle(cx, cy, rimR + rimThick * 0.5f - dp(0.5f), paint);
 
         paint.setStrokeWidth(dp(1.2f));
-        paint.setColor(0xff2c223f);
+        paint.setColor(isTruck ? 0xff2b2e38 : 0xff2c223f);
         canvas.drawCircle(cx, cy, rimR - rimThick * 0.5f + dp(1.2f), paint);
 
         arcRectTmp.set(cx - rimR, cy - rimR, cx + rimR, cy + rimR);
         paint.setStrokeWidth(rimThick + dp(3.5f));
         paint.setStrokeCap(Paint.Cap.ROUND);
-        paint.setColor(0xff271f36);
+        paint.setColor(isTruck ? 0xff252730 : 0xff271f36);
         canvas.drawArc(arcRectTmp, 158f, 44f, false, paint);
         canvas.drawArc(arcRectTmp, -22f, 44f, false, paint);
 
         paint.setStrokeWidth(dp(1.5f));
-        paint.setColor(steeringTouch ? 0xffa855f7 : 0xff5a487a);
+        paint.setColor(isTruck ? (steeringTouch ? 0xfff59e0b : 0xff6b5632) : (steeringTouch ? 0xffa855f7 : 0xff5a487a));
         canvas.drawArc(arcRectTmp, 162f, 36f, false, paint);
         canvas.drawArc(arcRectTmp, -18f, 36f, false, paint);
 
         paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xfff59e0b);
+        paint.setColor(isTruck ? 0xff14b8a6 : 0xfff59e0b);
         float stripeHalfW = Math.max(dp(3f), rimThick * 0.34f);
         rectTmp.set(
                 cx - stripeHalfW,
@@ -1041,40 +1193,51 @@ public final class ControllerPad extends View {
                 cy - rimR + rimThick * 0.54f
         );
         canvas.drawRoundRect(rectTmp, dp(2), dp(2), paint);
-        paint.setColor(0xfffde68a);
+        paint.setColor(isTruck ? 0xff99f6e4 : 0xfffde68a);
         rectTmp.inset(dp(1.2f), dp(1.4f));
         canvas.drawRoundRect(rectTmp, dp(1f), dp(1f), paint);
 
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xff130f1d);
-        canvas.drawCircle(cx, cy, hubR, paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(dp(2));
-        paint.setColor(steeringTouch ? 0xffc084fc : 0xff5b4878);
-        canvas.drawCircle(cx, cy, hubR, paint);
+        if (isTruck) {
+            rectTmp.set(cx - hubR * 1.05f, cy - hubR * 0.85f, cx + hubR * 1.05f, cy + hubR * 0.85f);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xff15171e);
+            canvas.drawRoundRect(rectTmp, dp(10), dp(10), paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(2f));
+            paint.setColor(steeringTouch ? 0xfffbbf24 : 0xff785a28);
+            canvas.drawRoundRect(rectTmp, dp(10), dp(10), paint);
+        } else {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xff130f1d);
+            canvas.drawCircle(cx, cy, hubR, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(2));
+            paint.setColor(steeringTouch ? 0xffc084fc : 0xff5b4878);
+            canvas.drawCircle(cx, cy, hubR, paint);
 
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xff786799);
-        float boltRingR = hubR * 0.78f;
-        for (int b = 0; b < 6; b++) {
-            double brad = Math.toRadians(b * 60.0);
-            canvas.drawCircle(
-                    cx + (float) Math.cos(brad) * boltRingR,
-                    cy + (float) Math.sin(brad) * boltRingR,
-                    dp(1.5f),
-                    paint
-            );
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0xff786799);
+            float boltRingR = hubR * 0.78f;
+            for (int b = 0; b < 6; b++) {
+                double brad = Math.toRadians(b * 60.0);
+                canvas.drawCircle(
+                        cx + (float) Math.cos(brad) * boltRingR,
+                        cy + (float) Math.sin(brad) * boltRingR,
+                        dp(1.5f),
+                        paint
+                );
+            }
         }
 
         canvas.restore();
 
         int angle = Math.round(displayWheelDeg);
         String angleStr = (angle > 0 ? "+" : "") + angle + "°";
-        float badgeW = Math.max(dp(42) * clamp(s, 0.75f, 1.4f), hubR * 1.85f);
+        float badgeW = Math.max(dp(44) * clamp(s, 0.75f, 1.4f), hubR * 1.9f);
         float badgeH = dp(22) * clamp(s, 0.75f, 1.4f);
         rectTmp.set(cx - badgeW / 2f, cy - badgeH / 2f, cx + badgeW / 2f, cy + badgeH / 2f);
-        drawPill(canvas, rectTmp, 0xe6100c18, steeringTouch ? 0xffc084fc : 0xff463761);
-        drawText(canvas, angleStr, cx, cy + dp(4.2f) * clamp(s, 0.75f, 1.35f), 12.5f * clamp(s, 0.72f, 1.4f), 0xffffffff, Paint.Align.CENTER, true);
+        drawPill(canvas, rectTmp, 0xe6100c18, steeringTouch ? (isTruck ? 0xfffbbf24 : 0xffc084fc) : (isTruck ? 0xff6b5632 : 0xff463761));
+        drawText(canvas, angleStr, cx, cy + dp(4.2f) * clamp(s, 0.75f, 1.35f), 12.2f * clamp(s, 0.72f, 1.4f), 0xffffffff, Paint.Align.CENTER, true);
 
         String modeTag = steeringTouch
                 ? String.format(Locale.US, "TOUCH · ±%d°", Math.round(wheelMaxDeg))
@@ -1082,6 +1245,97 @@ public final class ControllerPad extends View {
                         ? String.format(Locale.US, "ROTATE · ±%d°", Math.round(wheelMaxDeg))
                         : String.format(Locale.US, "DRAG · ±%d°", Math.round(wheelMaxDeg)));
         drawText(canvas, modeTag, cx, cy + radius - dp(3), 7.8f * clamp(s, 0.75f, 1.3f), COLOR_TEXT_MUTED, Paint.Align.CENTER, true);
+    }
+
+    private void drawPaddle(Canvas canvas, ControlItem item, float cx, float cy, float hw, float hh, boolean isLeft, float s) {
+        boolean active = item.buttonSlot >= 0 && item.buttonSlot < displayedButtons.length && displayedButtons[item.buttonSlot];
+        float left = cx - hw, right = cx + hw, top = cy - hh, bottom = cy + hh;
+        float flare = dp(6) * clamp(s, 0.75f, 1.4f);
+        spokePath.reset();
+        if (isLeft) {
+            spokePath.moveTo(left + dp(4), top);
+            spokePath.lineTo(right, top + flare);
+            spokePath.lineTo(right - dp(2), bottom - flare * 0.5f);
+            spokePath.lineTo(left, bottom);
+        } else {
+            spokePath.moveTo(left, top + flare);
+            spokePath.lineTo(right - dp(4), top);
+            spokePath.lineTo(right, bottom);
+            spokePath.lineTo(left + dp(2), bottom - flare * 0.5f);
+        }
+        spokePath.close();
+
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(active ? item.accentColor : 0xff16141f);
+        canvas.drawPath(spokePath, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(dp(1.6f));
+        paint.setColor(active ? 0xffffffff : item.accentColor);
+        canvas.drawPath(spokePath, paint);
+
+        float textCol = active ? 0xffffffff : (item.altColor != 0 ? item.altColor : 0xffe2e8f0);
+        float labelSp = 9.4f * clamp(s, 0.72f, 1.4f);
+        drawText(canvas, item.label, cx, cy + dp(3.3f) * clamp(s, 0.75f, 1.4f), labelSp, (int) textCol, Paint.Align.CENTER, true);
+    }
+
+    private void drawShifter(Canvas canvas, ControlItem item, float cx, float cy, float hw, float hh, float s) {
+        float left = cx - hw, right = cx + hw, top = cy - hh, bottom = cy + hh;
+        boolean shiftUpActive = displayedButtons[5];
+        boolean shiftDownActive = displayedButtons[4];
+        boolean holding = shifterPointerId != MotionEvent.INVALID_POINTER_ID || shiftUpActive || shiftDownActive;
+
+        rectTmp.set(left, top, right, bottom);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0xff100e17);
+        canvas.drawRoundRect(rectTmp, dp(14), dp(14), paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(dp(1.8f));
+        paint.setColor(holding ? COLOR_TRUCK_AMBER : 0xff3b334f);
+        canvas.drawRoundRect(rectTmp, dp(14), dp(14), paint);
+
+        float badgeH = dp(24) * clamp(s, 0.75f, 1.3f);
+        rectTmp.set(left + dp(6), top + dp(6), right - dp(6), top + dp(6) + badgeH);
+        String gearLabel = truckGear < 0 ? "R" : (truckGear == 0 ? "N" : ("D" + truckGear));
+        int gearStroke = truckGear < 0 ? COLOR_BRAKE : (truckGear == 0 ? COLOR_TRUCK_AMBER : COLOR_THROTTLE);
+        drawPill(canvas, rectTmp, 0xff191624, gearStroke);
+        drawText(canvas, gearLabel, cx, rectTmp.centerY() + dp(4f) * clamp(s, 0.75f, 1.3f), 11.5f * clamp(s, 0.75f, 1.35f), 0xffffffff, Paint.Align.CENTER, true);
+
+        float trackTop = rectTmp.bottom + dp(10);
+        float trackBot = bottom - dp(10);
+        float trackCy = (trackTop + trackBot) * 0.5f;
+        float trackHalf = Math.max(dp(24), (trackBot - trackTop) * 0.38f);
+
+        // Up/Down gate headers
+        drawText(canvas, "▲ +", cx, trackTop + dp(7), 9.5f * clamp(s, 0.75f, 1.3f), shiftUpActive ? 0xff34d399 : 0xffcbd5e1, Paint.Align.CENTER, true);
+        drawText(canvas, "▼ −", cx, trackBot - dp(2), 9.5f * clamp(s, 0.75f, 1.3f), shiftDownActive ? 0xfffda4af : 0xffcbd5e1, Paint.Align.CENTER, true);
+
+        // Metallic gate slot
+        float slotHalfW = dp(6) * clamp(s, 0.75f, 1.3f);
+        rectTmp.set(cx - slotHalfW, trackCy - trackHalf, cx + slotHalfW, trackCy + trackHalf);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(0xff07060b);
+        canvas.drawRoundRect(rectTmp, slotHalfW, slotHalfW, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(dp(1.2f));
+        paint.setColor(0xff2c253d);
+        canvas.drawRoundRect(rectTmp, slotHalfW, slotHalfW, paint);
+
+        // Center N tick
+        paint.setStrokeWidth(dp(2));
+        paint.setColor(COLOR_TRUCK_AMBER);
+        canvas.drawLine(cx - hw * 0.45f, trackCy, cx + hw * 0.45f, trackCy, paint);
+
+        // Draggable shift knob
+        float knobR = Math.min(hw * 0.58f, dp(22) * clamp(s, 0.75f, 1.35f));
+        float knobY = trackCy + clamp(shifterKnobOffset, -1f, 1f) * (trackHalf - knobR * 0.35f);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(shiftUpActive ? COLOR_THROTTLE : (shiftDownActive ? COLOR_BRAKE : 0xff221d2f));
+        canvas.drawCircle(cx, knobY, knobR, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth(dp(2.2f));
+        paint.setColor(holding ? 0xffffffff : COLOR_TRUCK_AMBER);
+        canvas.drawCircle(cx, knobY, knobR, paint);
+        drawText(canvas, "GEAR", cx, knobY + dp(3f) * clamp(s, 0.75f, 1.25f), 7.8f * clamp(s, 0.75f, 1.3f), 0xffffffff, Paint.Align.CENTER, true);
     }
 
     private void drawTaperedSpoke(Canvas canvas, float cx, float cy, float outerLen, float innerLen,
@@ -1209,7 +1463,7 @@ public final class ControllerPad extends View {
             }
             ControlItem hit = findHitControl(tx, ty, w, h);
             if (hit != null) {
-                if (currentMode == MODE_RACEPAD && hit.kind == KIND_WHEEL && steerPointerId == MotionEvent.INVALID_POINTER_ID) {
+                if (isWheelMode() && hit.kind == KIND_WHEEL && steerPointerId == MotionEvent.INVALID_POINTER_ID) {
                     float cx = itemCx(hit, w, h);
                     float cy = itemCy(hit, w, h);
                     steerPointerId = downId;
@@ -1220,6 +1474,12 @@ public final class ControllerPad extends View {
                     lastTouchX = tx;
                     hitFullLockHaptic = Math.abs(touchWheelDeg) >= wheelMaxDeg - 0.5f;
                     lastAnimNs = 0L;
+                } else if (hit.kind == KIND_SHIFTER && shifterPointerId == MotionEvent.INVALID_POINTER_ID) {
+                    shifterPointerId = downId;
+                    shifterArmed = true;
+                    float cy = itemCy(hit, w, h);
+                    float hh = itemHalfH(hit, w, h);
+                    processShifterTouch(ty, cy, hh, true);
                 } else if (currentMode == MODE_GAMEPAD && hit.kind == KIND_STICK_L && leftStickPointerId == MotionEvent.INVALID_POINTER_ID) {
                     leftStickPointerId = downId;
                 } else if (currentMode == MODE_GAMEPAD && hit.kind == KIND_STICK_R && rightStickPointerId == MotionEvent.INVALID_POINTER_ID) {
@@ -1235,6 +1495,11 @@ public final class ControllerPad extends View {
             if (liftedId == steerPointerId) {
                 steerPointerId = MotionEvent.INVALID_POINTER_ID;
                 blendingFromTouch = true;
+            }
+            if (liftedId == shifterPointerId) {
+                shifterPointerId = MotionEvent.INVALID_POINTER_ID;
+                lastAnimNs = System.nanoTime();
+                postInvalidateOnAnimation();
             }
             if (liftedId == leftStickPointerId) leftStickPointerId = MotionEvent.INVALID_POINTER_ID;
             if (liftedId == rightStickPointerId) rightStickPointerId = MotionEvent.INVALID_POINTER_ID;
@@ -1267,7 +1532,7 @@ public final class ControllerPad extends View {
                 float x = event.getX(i);
                 float y = event.getY(i);
 
-                if (currentMode == MODE_RACEPAD && pointerId == steerPointerId) {
+                if (isWheelMode() && pointerId == steerPointerId) {
                     ControlItem wheel = findItemById(items, "wheel");
                     if (wheel != null) {
                         float cx = itemCx(wheel, w, h);
@@ -1338,6 +1603,18 @@ public final class ControllerPad extends View {
                     continue;
                 }
 
+                if (pointerId == shifterPointerId) {
+                    ControlItem shifter = findItemById(items, "shifter");
+                    if (shifter != null) {
+                        float cy = itemCy(shifter, w, h);
+                        float hh = itemHalfH(shifter, w, h);
+                        processShifterTouch(y, cy, hh, false);
+                        if (shifterKnobOffset <= -0.34f) nextButtons[5] = true;
+                        else if (shifterKnobOffset >= 0.34f) nextButtons[4] = true;
+                    }
+                    continue;
+                }
+
                 if (y <= dp(44)) continue;
 
                 ControlItem hit = findHitControl(x, y, w, h);
@@ -1381,7 +1658,9 @@ public final class ControllerPad extends View {
                         break;
                     }
                     case KIND_CIRCLE_BTN:
-                    case KIND_PILL_BTN: {
+                    case KIND_PILL_BTN:
+                    case KIND_PADDLE_L:
+                    case KIND_PADDLE_R: {
                         if (hit.buttonSlot >= 0 && hit.buttonSlot < 16) {
                             nextButtons[hit.buttonSlot] = true;
                             if (hit.buttonSlot == 15) nextHandbrake = 1.0f;
@@ -1393,13 +1672,7 @@ public final class ControllerPad extends View {
                 }
             }
 
-            boolean newBtnPress = false;
-            for (int b = 0; b < 16; b++) {
-                if (nextButtons[b] && !buttons[b]) {
-                    newBtnPress = true;
-                    break;
-                }
-            }
+            boolean[] prevMerged = Arrays.copyOf(buttons, 16);
 
             if (nextSteeringTouch) {
                 this.steer = nextSteer;
@@ -1428,8 +1701,20 @@ public final class ControllerPad extends View {
             this.dpadLeft = nextDpadLeft;
             this.dpadRight = nextDpadRight;
 
-            System.arraycopy(nextButtons, 0, buttons, 0, 16);
-            System.arraycopy(buttons, 0, displayedButtons, 0, 16);
+            System.arraycopy(nextButtons, 0, touchButtons, 0, 16);
+            syncOutputButtons();
+            if (buttons[15]) {
+                nextHandbrake = Math.max(nextHandbrake, 1.0f);
+                this.handbrake = nextHandbrake;
+            }
+
+            boolean newBtnPress = false;
+            for (int b = 0; b < 16; b++) {
+                if (buttons[b] && !prevMerged[b]) {
+                    newBtnPress = true;
+                    break;
+                }
+            }
 
             notifyInputChanged();
             if (newBtnPress) triggerHaptic();
@@ -1705,8 +1990,8 @@ public final class ControllerPad extends View {
             float hh = itemHalfH(item, w, h) + dp(4);
             if (x >= cx - hw && x <= cx + hw && y >= cy - hh && y <= cy + hh) {
                 float d2 = (x - cx) * (x - cx) + (y - cy) * (y - cy);
-                // Prefer smaller buttons when stacked over a wheel/pedal
-                float areaWeight = (item.kind == KIND_WHEEL || item.kind == KIND_PEDAL) ? 2.5f : 1.0f;
+                // Prefer smaller buttons when stacked over a wheel/pedal/shifter
+                float areaWeight = (item.kind == KIND_WHEEL || item.kind == KIND_PEDAL || item.kind == KIND_SHIFTER) ? 2.5f : 1.0f;
                 if (d2 * areaWeight < bestDistSq) {
                     bestDistSq = d2 * areaWeight;
                     best = item;
@@ -1754,12 +2039,47 @@ public final class ControllerPad extends View {
         float modeW = Math.min(clamp(w * 0.24f, dp(122), dp(170)), Math.max(dp(98), availCenter));
         float modeL = badgeR + (editL - badgeR - modeW) / 2f;
         if (x >= modeL && x <= modeL + modeW) {
-            currentMode = currentMode == MODE_RACEPAD ? MODE_GAMEPAD : MODE_RACEPAD;
+            if (currentMode == MODE_RACEPAD) currentMode = MODE_EUROTRUCK;
+            else if (currentMode == MODE_EUROTRUCK) currentMode = MODE_GAMEPAD;
+            else currentMode = MODE_RACEPAD;
             selectedItem = null;
             clearInput();
             if (listener != null) listener.onToggleMode();
             invalidate();
         }
+    }
+
+    private void processShifterTouch(float y, float cy, float hh, boolean isInitialDown) {
+        float rawOff = clamp((y - cy) / Math.max(1f, hh * 0.54f), -1f, 1f);
+        shifterKnobOffset = rawOff;
+        float thresh = isInitialDown ? 0.28f : 0.34f;
+        if (Math.abs(rawOff) < 0.20f) {
+            shifterArmed = true;
+        } else if (shifterArmed && rawOff <= -thresh) {
+            triggerTruckShift(1);
+        } else if (shifterArmed && rawOff >= thresh) {
+            triggerTruckShift(-1);
+        }
+    }
+
+    private void triggerTruckShift(int delta) {
+        truckGear = Math.max(-1, Math.min(12, truckGear + delta));
+        shifterArmed = false;
+        int slot = delta > 0 ? 5 : 4;
+        shifterPulseSlot = slot;
+        shifterPulseUntilMs = SystemClock.uptimeMillis() + 115L;
+        removeCallbacks(shifterPulseClearTask);
+        postDelayed(shifterPulseClearTask, 120L);
+        triggerHaptic();
+    }
+
+    private void syncOutputButtons() {
+        long nowMs = SystemClock.uptimeMillis();
+        boolean pulseActive = shifterPulseSlot >= 0 && shifterPulseSlot < 16 && nowMs < shifterPulseUntilMs;
+        for (int b = 0; b < 16; b++) {
+            buttons[b] = touchButtons[b] || (pulseActive && b == shifterPulseSlot);
+        }
+        System.arraycopy(buttons, 0, displayedButtons, 0, 16);
     }
 
     private void triggerHaptic() {
@@ -1783,7 +2103,7 @@ public final class ControllerPad extends View {
     private void notifyInputChanged() {
         if (listener == null) return;
         listener.onInputChanged(
-                currentMode == MODE_RACEPAD ? "racepad" : "gamepad",
+                currentModeString(),
                 this.steer, this.steeringTouch,
                 this.throttle, this.brake, this.clutch, this.handbrake,
                 this.lx, this.ly, this.rx, this.ry,
@@ -1814,6 +2134,7 @@ public final class ControllerPad extends View {
     }
 
     private void clearInput() {
+        removeCallbacks(shifterPulseClearTask);
         steer = 0f;
         sensorSteer = 0f;
         touchWheelDeg = 0f;
@@ -1821,6 +2142,11 @@ public final class ControllerPad extends View {
         steerPointerId = MotionEvent.INVALID_POINTER_ID;
         leftStickPointerId = MotionEvent.INVALID_POINTER_ID;
         rightStickPointerId = MotionEvent.INVALID_POINTER_ID;
+        shifterPointerId = MotionEvent.INVALID_POINTER_ID;
+        shifterKnobOffset = 0f;
+        shifterArmed = true;
+        shifterPulseSlot = -1;
+        shifterPulseUntilMs = 0L;
         blendingFromTouch = false;
         lastAnimNs = 0L;
         steeringTouch = false;
@@ -1831,11 +2157,12 @@ public final class ControllerPad extends View {
         handbrake = 0f;
         lx = 0f; ly = 0f; rx = 0f; ry = 0f; lt = 0f; rt = 0f;
         dpadUp = false; dpadDown = false; dpadLeft = false; dpadRight = false;
+        Arrays.fill(touchButtons, false);
         Arrays.fill(buttons, false);
         Arrays.fill(displayedButtons, false);
         if (listener != null) {
             listener.onInputChanged(
-                    currentMode == MODE_RACEPAD ? "racepad" : "gamepad",
+                    currentModeString(),
                     0f, false, 0f, 0f, 0f, 0f,
                     0f, 0f, 0f, 0f, 0f, 0f,
                     false, false, false, false,

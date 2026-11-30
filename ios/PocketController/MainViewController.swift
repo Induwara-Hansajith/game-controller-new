@@ -39,6 +39,10 @@ final class MainViewController: UIViewController {
         padView.importLayoutJson(ControllerPadView.layoutRacepad, json: prefs.string(forKey: "layout_racepad_v1") ?? "")
         padView.importLayoutJson(ControllerPadView.layoutRacepadGyro, json: prefs.string(forKey: "layout_racepad_gyro_v1") ?? "")
         padView.importLayoutJson(ControllerPadView.layoutGamepad, json: prefs.string(forKey: "layout_gamepad_v1") ?? "")
+        padView.importLayoutJson(ControllerPadView.layoutEuroTruck, json: prefs.string(forKey: "layout_eurotruck_v1") ?? "")
+        padView.importLayoutJson(ControllerPadView.layoutEuroTruckGyro, json: prefs.string(forKey: "layout_eurotruck_gyro_v1") ?? "")
+        let savedMode = max(0, min(2, prefs.integer(forKey: "active_mode")))
+        padView.setMode(savedMode)
 
         wireCallbacks()
         sensor.start()
@@ -63,6 +67,10 @@ final class MainViewController: UIViewController {
         }
         padView.onOpenSetup = { [weak self] in
             self?.openSetup()
+        }
+        padView.onToggleMode = { [weak self] in
+            guard let self = self else { return }
+            self.prefs.set(self.padView.getMode(), forKey: "active_mode")
         }
         padView.onCalibrate = { [weak self] in
             self?.calibrate()
@@ -112,8 +120,15 @@ final class MainViewController: UIViewController {
         sheet.gyroEnabled = gyroEnabled
         sheet.sensorAvailable = sensor.isAvailable
         sheet.wheelMaxDeg = wheelMaxDeg
+        sheet.selectedMode = padView.getMode()
         sheet.responseProfile = responseProfile
         sheet.instantTapPedals = instantTapPedals
+
+        sheet.onModeChanged = { [weak self] mode in
+            guard let self = self else { return }
+            self.padView.setMode(mode)
+            self.prefs.set(mode, forKey: "active_mode")
+        }
 
         sheet.onConnectTapped = { [weak self] host, pin in
             guard let self = self else { return }

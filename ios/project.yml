@@ -7,8 +7,8 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    MARKETING_VERSION: "0.1.0-beta.8"
-    CURRENT_PROJECT_VERSION: "9"
+    MARKETING_VERSION: "0.1.0-beta.9"
+    CURRENT_PROJECT_VERSION: "10"
     PRODUCT_NAME: PocketController
     DEVELOPMENT_TEAM: ""
     CODE_SIGNING_ALLOWED: "NO"

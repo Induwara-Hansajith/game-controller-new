@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.1.0-beta.9 - Euro Truck Simulator preset, truck wheel, paddles & gear shifter
+
+### Android & iOS mobile apps
+
+- **Euro Truck preset (`MODE_EUROTRUCK`):** selectable from the top HUD mode switcher (`Racepad` -> `Euro Truck` -> `Gamepad`) or directly from Setup (`Controller Preset`). Persisted across launches along with separate customizable layouts for Touch Wheel (`layout_eurotruck_v1`) and Gyro Steering (`layout_eurotruck_gyro_v1`).
+- **Heavy 4-spoke Truck Steering Wheel & wider lock range:** added a 4-spoke amber/slate commercial truck steering wheel UI, extended steering lock options with `360°` and `450°` per side (`900°` total rotation, sensor & UI clamp up to `540°`).
+- **Steering Column Paddles:** added sculpted left/right paddle controls (`◀ BLINK`, `BLINK ▶`, `RET −`, `RET +`) alongside a dedicated **2×5 Truck Switch Deck** (`ENGINE`, `CRUISE`, `LIGHTS`, `HI-BEAM`, `WIPER`, `HAZARD`, `AIR HORN`, `BEACON`, `TRAILER`, `PARK BRK` + `LOOK` D-pad).
+- **Interactive Truck Gear Shifter (`R · N · D1..D12`):** added a draggable/tappable vertical shifter console with spring-return knob, tactile detent re-arming for rapid multi-gear shifts, live gear badge (`R` / `N` / `D1`–`D12`), and guaranteed `115ms` minimum shift pulse (`SHFT+` slot `5` / `SHFT−` slot `4`) plus hold support for binding in ETS2/ATS.
+
+### Windows PC companion
+
+- Added `eurotruck` mode support (`PCU1` binary UDP `mode_flag = 2` and JSON), widened `steer_deg` telemetry range to `±540°`, routed `eurotruck` through vJoy first (Auto driver), and updated the desktop Tkinter cockpit & web HUD to dynamically switch wheel visuals and 16-button labels (`TRAIL`, `IND R`, `IND L`, `H-BM`, `SHFT−`, `SHFT+`, `RET−`, `RET+`, `BEACN`, `HORN`, `LIGHT`, `WIPER`, `IGN`, `HAZRD`, `CRUSE`, `PARK`).
+
 ## 0.1.0-beta.8 - Native iOS app & macOS IPA build workflow
 
 ### iOS mobile app (`ios/`)
