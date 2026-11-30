@@ -9,6 +9,7 @@ import math
 import subprocess
 import sys
 import threading
+import time
 import tkinter as tk
 import urllib.error
 import urllib.request
@@ -19,9 +20,10 @@ from tkinter import ttk
 
 import receiver
 import ets2_autoconfig
+import version
 
 APP_DIR = Path(__file__).resolve().parent
-VERSION = "0.1.0-beta.10"
+VERSION = version.get_version()
 STD_BTN_NAMES = ["A", "B", "X", "Y", "LB", "RB", "BACK", "START",
                  "PIT", "HORN", "LIGHT", "WIPER", "IGN", "NITRO", "CRUISE", "H-BRK"]
 TRUCK_BTN_NAMES = ["TRAIL T", "IND R ]", "IND L [", "H-BM K", "SHF- Ct", "SHF+ Sh", "RET- ;", "RET+ '",
@@ -47,6 +49,7 @@ class PocketControllerApp:
         self._is_connected = False
         self._last_wheel_key: tuple[float, bool, str] | None = None
         self._last_btn_mode = ""
+        self._ets2_notice_until = 0.0
         self._http_conn: http.client.HTTPConnection | None = None
 
         self.address_var = tk.StringVar(value="Discovering LAN…")
@@ -482,6 +485,15 @@ class PocketControllerApp:
         self.vjoy_badge.configure(fg="#10b981" if is_driver_ok else "#f43f5e",
                                   bg="#0f291e" if is_driver_ok else "#2d1219")
 
+        ets2_info = data.get("ets2") or {}
+        if isinstance(ets2_info, dict) and ets2_info.get("summary") and time.monotonic() >= self._ets2_notice_until:
+            ets_ok = bool(ets2_info.get("ok"))
+            ets_status = str(ets2_info.get("status") or "")
+            self.ets2_status_var.set(str(ets2_info["summary"]))
+            self.ets2_status_lbl.configure(
+                fg="#34d399" if ets_ok else ("#f59e0b" if ets_status == "needs_setup" else "#94a3b8")
+            )
+
         # Telemetry
         steer = max(-1.0, min(1.0, float(data.get("steer", 0) or 0)))
         throttle = max(0.0, min(1.0, float(data.get("throttle", 0) or 0)))
@@ -564,6 +576,7 @@ class PocketControllerApp:
                 result = json.loads(response.read().decode("utf-8"))
             if not result.get("ok"):
                 raise RuntimeError(result.get("error", "Could not update auto-map setting."))
+            self._ets2_notice_until = time.monotonic() + 5.0
             self.ets2_status_var.set(
                 "Auto key mapping ON: Euro Truck buttons, paddles & shifter trigger ETS2 keys directly."
                 if enabled
@@ -571,10 +584,12 @@ class PocketControllerApp:
             )
             self.ets2_status_lbl.configure(fg="#34d399" if enabled else "#f59e0b")
         except (OSError, urllib.error.URLError, json.JSONDecodeError, RuntimeError) as exc:
+            self._ets2_notice_until = time.monotonic() + 5.0
             self.ets2_status_var.set(f"Auto-map toggle failed: {exc}")
             self.ets2_status_lbl.configure(fg="#f43f5e")
 
     def _setup_ets2(self) -> None:
+        self._ets2_notice_until = time.monotonic() + 6.0
         request = urllib.request.Request(
             "http://127.0.0.1:8765/ets2_autoconfig",
             data=b"{}",

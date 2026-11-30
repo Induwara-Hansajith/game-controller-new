@@ -1,20 +1,31 @@
 # Pocket Controller
 
-**Version:** 0.1.0-beta.10 (pre-release)
+**Version:** 0.1.0-beta.11 (pre-release)
 
-An original phone-to-PC game controller inspired by Gyropad's workflow. The mobile app sends Racepad, Euro Truck, or Gamepad input to the Windows companion over a local network. The PC can expose a virtual Xbox 360 XInput controller or a vJoy DirectInput device.
+An original phone-to-PC game controller inspired by Gyropad's workflow. The Android app sends Racepad, Euro Truck, or Gamepad input to the Windows companion over a local network. The PC can expose a virtual Xbox 360 XInput controller or a vJoy DirectInput device.
 
 ## Apps
 
-- **iOS (iPhone/iPad):** native Swift app in `ios/` with `CoreMotion` steering-wheel rotation, `250Hz` `PCU1` UDP, F1 profiles, Gyro/Wheel Racepad, Euro Truck cockpit preset (4-spoke truck wheel, column paddles, truck switch deck, interactive shifter), Xbox Gamepad, and customizable button layout; built on macOS via `.github/workflows/build-ios.yml`.
 - **Android:** Racepad mode (steering, pedals, clutch, handbrake, gears and 16 controls), Euro Truck preset (truck wheel up to `±450°` lock, blinker & retarder paddles, truck switches, and interactive `R · N · D1..D12` gear shifter), Gamepad mode (two sticks, triggers, D-pad and 16 controls), and local-network pairing.
-- **Windows PC:** desktop and web cockpits, automatic discovery, live input display with preset-aware button labels, and selectable Auto, Xbox 360 XInput, or vJoy Sim Wheel output.
+- **Windows PC:** desktop and web cockpits, automatic discovery, live input display with preset-aware button labels, ETS2 profile auto-configuration & readiness diagnostics, and selectable Auto, Xbox 360 XInput, or vJoy Sim Wheel output.
 
-## Build
+## Versioned Builds
 
-- Android APK: open `android/` in Android Studio, or run `android/gradlew.bat -p android assembleDebug` from the repository root. The APK is written to `android/app/build/outputs/apk/debug/app-debug.apk`.
-- iOS IPA: push to `main` (or trigger **Build iOS IPA** in GitHub Actions) to build `PocketController-iOS.ipa` on macOS for AltStore/SideStore/Sideloadly or Xcode.
-- Windows companion: run `pc/build.bat` on Windows. It creates `pc/dist/PocketControllerPC.exe`.
+The single source of truth for the app version is [VERSION](VERSION). Running the unified build script compiles both platforms and archives versioned artifacts under `builds/<version>/`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\build-all.ps1
+```
+
+Outputs created per version:
+- `builds/<version>/PocketController-Android-<version>.apk`
+- `builds/<version>/PocketController-PC-<version>.exe`
+- `builds/<version>/SHA256SUMS.txt` and `builds/<version>/build-info.json`
+- `builds/latest.json` and `builds/manifest.json` (index of all local builds by version)
+
+Individual builds are also available:
+- Android APK: run `android\gradlew.bat -p android assembleDebug` (`android\app\build\outputs\apk\debug\PocketController-Android-<version>-debug.apk`).
+- Windows companion: run `pc\build.bat` (`pc\dist\PocketController-PC-<version>.exe`).
 
 ## Connect
 

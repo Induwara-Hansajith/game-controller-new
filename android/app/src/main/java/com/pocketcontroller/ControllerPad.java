@@ -1047,10 +1047,7 @@ public final class ControllerPad extends View {
 
         if (steeringTouch) {
             displayWheelDeg = touchWheelDeg;
-            return;
-        }
-
-        if (gyroEnabled) {
+        } else if (gyroEnabled) {
             float targetDeg = clamp(sensorSteer, -1f, 1f) * wheelMaxDeg;
             if (blendingFromTouch) {
                 float diff = targetDeg - displayWheelDeg;
@@ -1064,28 +1061,31 @@ public final class ControllerPad extends View {
                     }
                     notifyInputChanged();
                     postInvalidateOnAnimation();
-                    return;
+                } else {
+                    blendingFromTouch = false;
+                    displayWheelDeg = targetDeg;
+                    this.steer = clamp(sensorSteer, -1f, 1f);
                 }
-                blendingFromTouch = false;
+            } else {
+                displayWheelDeg = targetDeg;
+                this.steer = clamp(sensorSteer, -1f, 1f);
             }
-            displayWheelDeg = targetDeg;
-            this.steer = clamp(sensorSteer, -1f, 1f);
-            return;
-        }
-
-        // Smooth caster self-centering when touch steering is released.
-        if (Math.abs(displayWheelDeg) > 0.35f) {
-            float k = 1f - (float) Math.exp(-dt * 22f);
-            displayWheelDeg += (0f - displayWheelDeg) * k;
-            touchWheelDeg = displayWheelDeg;
-            this.steer = clamp(displayWheelDeg / wheelMaxDeg, -1f, 1f);
-            notifyInputChanged();
-            postInvalidateOnAnimation();
-        } else if (displayWheelDeg != 0f || this.steer != 0f || touchWheelDeg != 0f) {
-            displayWheelDeg = 0f;
-            touchWheelDeg = 0f;
-            this.steer = 0f;
-            notifyInputChanged();
+        } else {
+            // Smooth caster self-centering when touch steering is released.
+            if (Math.abs(displayWheelDeg) > 0.35f) {
+                float k = 1f - (float) Math.exp(-dt * 22f);
+                displayWheelDeg += (0f - displayWheelDeg) * k;
+                touchWheelDeg = displayWheelDeg;
+                this.steer = clamp(displayWheelDeg / wheelMaxDeg, -1f, 1f);
+                notifyInputChanged();
+                postInvalidateOnAnimation();
+            } else if (displayWheelDeg != 0f || this.steer != 0f || touchWheelDeg != 0f || blendingFromTouch) {
+                displayWheelDeg = 0f;
+                touchWheelDeg = 0f;
+                this.steer = 0f;
+                blendingFromTouch = false;
+                notifyInputChanged();
+            }
         }
 
         if (shifterPointerId == MotionEvent.INVALID_POINTER_ID && Math.abs(shifterKnobOffset) > 0.01f) {

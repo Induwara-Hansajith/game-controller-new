@@ -17,6 +17,7 @@ from pathlib import Path
 
 from controller import ControllerDevice, ControllerUnavailable, VJoyUnavailable
 import ets2_autoconfig
+import version
 
 
 if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
@@ -33,7 +34,7 @@ STALE_TIMEOUT_SEC = 0.45
 HEARTBEAT_TIMEOUT_SEC = 6.0
 DISCONNECT_GRACE_SEC = 3.5
 PAIRING_PIN = f"{secrets.randbelow(1_000_000):06d}"
-VERSION = "0.1.0-beta.10"
+VERSION = version.get_version()
 BINARY_UDP_MAGIC = b"PCU1"
 BINARY_UDP_STRUCT = struct.Struct("!4s8sIB12fBH")
 
@@ -68,6 +69,7 @@ state = {
     "drivers": {},
     "controller_mode": "racepad",
     "driver_error": "",
+    "ets2": {},
     "message": "Waiting for phone",
     "steer": 0.0,
     "steer_deg": 0.0,
@@ -119,6 +121,36 @@ def snapshot() -> dict:
         result = dict(state)
     result.pop("last_packet", None)
     return result
+
+
+_ets2_cache_at: float = 0.0
+_ets2_cache_key: tuple[str, str, bool, bool] | None = None
+
+
+def refresh_ets2_status(device: ControllerDevice | None, force: bool = False) -> dict:
+    global _ets2_cache_at, _ets2_cache_key
+    if device is None:
+        return {}
+    now = time.monotonic()
+    key = (
+        device.selected_driver,
+        device.active_driver or "",
+        bool(device.vjoy.is_available),
+        bool(device.xbox.is_available),
+    )
+    if force or _ets2_cache_key != key or (now - _ets2_cache_at) >= 4.0:
+        info = ets2_autoconfig.inspect_profiles(
+            preferred_driver=key[0],
+            active_driver=key[1],
+            vjoy_available=key[2],
+            xinput_available=key[3],
+        )
+        _ets2_cache_at = now
+        _ets2_cache_key = key
+        update_state(ets2=info)
+        return info
+    with state_lock:
+        return dict(state.get("ets2") or {})
 
 
 def refresh_driver_state(device: ControllerDevice, **values: object) -> None:
@@ -216,6 +248,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:  # noqa: N802
         if self.path == "/status":
+            refresh_ets2_status(controller_device)
             body = json.dumps(snapshot()).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json; charset=utf-8")
@@ -288,6 +321,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._json_response(409, {"ok": False, "error": str(exc)})
             return
         refresh_driver_state(controller_device, **_neutral_fields())
+        refresh_ets2_status(controller_device, force=True)
         self._json_response(200, {
             "ok": True,
             "driver": controller_device.selected_driver,
@@ -303,6 +337,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             vjoy_available=controller_device.vjoy.is_available,
             xinput_available=controller_device.xbox.is_available,
         )
+        refresh_ets2_status(controller_device, force=True)
         self._json_response(200 if result.get("ok") else 409, result)
 
     def log_message(self, _format: str, *_args: object) -> None:
@@ -743,6 +778,7 @@ async def main() -> None:
     vjoy_status = device.description
     addresses = await asyncio.to_thread(local_ipv4_addresses)
     refresh_driver_state(device, addresses=addresses)
+    refresh_ets2_status(device, force=True)
 
     dashboard = start_dashboard()
     loop = asyncio.get_running_loop()

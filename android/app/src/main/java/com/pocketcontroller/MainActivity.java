@@ -106,6 +106,7 @@ public final class MainActivity extends Activity implements SensorEventListener,
     private volatile long lastSensorTimestampNs;
     private volatile float lastNotifiedGyroSteer;
     private volatile float wheelMaxDeg = 90f;
+    private final Object sensorLock = new Object();
     private final Object sendLock = new Object();
     private volatile boolean sendPending;
     private volatile float gyroSteer;
@@ -469,7 +470,7 @@ public final class MainActivity extends Activity implements SensorEventListener,
 
         TextView steerHint = new TextView(this);
         steerHint.setText(rotationSensor != null
-                ? "Rotate phone left/right like a wheel; hides on-screen wheel for wide left Brake & right Gas pedals."
+                ? "Rotate phone left/right like a wheel (hides on-screen wheel for wide pedals). Turn OFF for on-screen wheel."
                 : "No rotation sensor found; drag the virtual steering wheel on screen.");
         steerHint.setTextColor(0xff94a3b8);
         steerHint.setTextSize(11);
@@ -1075,7 +1076,9 @@ public final class MainActivity extends Activity implements SensorEventListener,
     }
 
     private boolean isAnyControlActive() {
-        if (touchingWheel || touchingLeftStick || throttle > 0.005f || brake > 0.005f
+        if (touchingWheel || touchingLeftStick
+                || Math.abs(gyroSteer) > 0.005f || Math.abs(touchSteer) > 0.005f
+                || throttle > 0.005f || brake > 0.005f
                 || clutch > 0.005f || handbrake > 0.005f || lt > 0.005f || rt > 0.005f
                 || Math.abs(lx) > 0.01f || Math.abs(ly) > 0.01f || Math.abs(rx) > 0.01f || Math.abs(ry) > 0.01f
                 || dpadUp || dpadDown || dpadLeft || dpadRight) {
@@ -1251,20 +1254,22 @@ public final class MainActivity extends Activity implements SensorEventListener,
     }
 
     private void calibrate() {
-        if (hasLastQuat) {
-            System.arraycopy(currentQuat, 0, neutralQuat, 0, 4);
-            hasNeutral = true;
-        } else {
-            hasNeutral = false;
+        synchronized (sensorLock) {
+            if (hasLastQuat) {
+                System.arraycopy(currentQuat, 0, neutralQuat, 0, 4);
+                hasNeutral = true;
+            } else {
+                hasNeutral = false;
+            }
+            unwrappedWheelRad = 0f;
+            smoothedWheelDeg = 0f;
+            prevTargetDeg = 0f;
+            angularSpeedDegSec = 0f;
+            lastSensorTimestampNs = 0L;
+            lastNotifiedGyroSteer = 0f;
+            gyroSteer = 0f;
+            touchSteer = 0f;
         }
-        unwrappedWheelRad = 0f;
-        smoothedWheelDeg = 0f;
-        prevTargetDeg = 0f;
-        angularSpeedDegSec = 0f;
-        lastSensorTimestampNs = 0L;
-        lastNotifiedGyroSteer = 0f;
-        gyroSteer = 0f;
-        touchSteer = 0f;
         if (controllerPad != null) controllerPad.resetSteering();
     }
 
@@ -1408,9 +1413,11 @@ public final class MainActivity extends Activity implements SensorEventListener,
     protected void onStart() {
         super.onStart();
         if (sensorManager != null && rotationSensor != null) {
-            hasNeutral = false;
-            hasLastQuat = false;
-            lastSensorTimestampNs = 0L;
+            synchronized (sensorLock) {
+                hasNeutral = false;
+                hasLastQuat = false;
+                lastSensorTimestampNs = 0L;
+            }
             sensorManager.registerListener(this, rotationSensor, SensorManager.SENSOR_DELAY_FASTEST);
         }
         startDiscovery();
@@ -1450,82 +1457,90 @@ public final class MainActivity extends Activity implements SensorEventListener,
         if (norm < 1e-6f) return;
         for (int i = 0; i < 4; i++) rawQuat[i] /= norm;
 
-        if (hasLastQuat) {
-            float dot = rawQuat[0] * currentQuat[0] + rawQuat[1] * currentQuat[1]
-                    + rawQuat[2] * currentQuat[2] + rawQuat[3] * currentQuat[3];
-            if (dot < 0f) {
-                for (int i = 0; i < 4; i++) rawQuat[i] = -rawQuat[i];
+        float nextGyroSteer;
+        boolean shouldNotify = false;
+        synchronized (sensorLock) {
+            if (hasLastQuat) {
+                float dot = rawQuat[0] * currentQuat[0] + rawQuat[1] * currentQuat[1]
+                        + rawQuat[2] * currentQuat[2] + rawQuat[3] * currentQuat[3];
+                if (dot < 0f) {
+                    for (int i = 0; i < 4; i++) rawQuat[i] = -rawQuat[i];
+                }
+            }
+            System.arraycopy(rawQuat, 0, currentQuat, 0, 4);
+            hasLastQuat = true;
+
+            if (!hasNeutral) {
+                System.arraycopy(currentQuat, 0, neutralQuat, 0, 4);
+                hasNeutral = true;
+                unwrappedWheelRad = 0f;
+                smoothedWheelDeg = 0f;
+                prevTargetDeg = 0f;
+                angularSpeedDegSec = 0f;
+                lastSensorTimestampNs = event.timestamp;
+                gyroSteer = 0f;
+                if (controllerPad != null) controllerPad.setDisplayedGyroSteer(0f);
+                return;
+            }
+
+            // Swing-Twist around screen normal (+Z): clockwise rotation = positive right steer.
+            float rw = neutralQuat[0] * currentQuat[0] + neutralQuat[1] * currentQuat[1]
+                    + neutralQuat[2] * currentQuat[2] + neutralQuat[3] * currentQuat[3];
+            float rz = neutralQuat[0] * currentQuat[3] - neutralQuat[1] * currentQuat[2]
+                    + neutralQuat[2] * currentQuat[1] - neutralQuat[3] * currentQuat[0];
+
+            float rawTwistRad = wrapAnglePi(-2f * (float) Math.atan2(rz, rw));
+            int turns = Math.round((unwrappedWheelRad - rawTwistRad) / TWO_PI);
+            unwrappedWheelRad = rawTwistRad + turns * TWO_PI;
+
+            float maxTrack = Math.max(wheelMaxDeg * 1.5f, 270f);
+            float targetDeg = Math.max(-maxTrack, Math.min(maxTrack, (float) Math.toDegrees(unwrappedWheelRad)));
+
+            float dt = lastSensorTimestampNs == 0L
+                    ? 0.008f
+                    : Math.max(0.001f, Math.min(0.05f, (event.timestamp - lastSensorTimestampNs) * 1e-9f));
+            lastSensorTimestampNs = event.timestamp;
+
+            int profile = responseProfile;
+            float speedFilterHz = profile == PROFILE_F1 ? 24f : (profile == PROFILE_BALANCED ? 16f : 12f);
+            float minCutoffHz = profile == PROFILE_F1 ? 22f : (profile == PROFILE_BALANCED ? 11f : 6f);
+            float slope = profile == PROFILE_F1 ? 0.55f : (profile == PROFILE_BALANCED ? 0.28f : 0.16f);
+            float maxExtraHz = profile == PROFILE_F1 ? 63f : (profile == PROFILE_BALANCED ? 37f : 24f);
+            float deadDeg = profile == PROFILE_F1 ? 0.35f : (profile == PROFILE_BALANCED ? 0.8f : 1.3f);
+            float notifyStep = profile == PROFILE_F1 ? 0.0004f : (profile == PROFILE_BALANCED ? 0.0010f : 0.0015f);
+
+            float instSpeed = Math.abs(targetDeg - prevTargetDeg) / dt;
+            prevTargetDeg = targetDeg;
+            float speedAlpha = 1f - (float) Math.exp(-TWO_PI * speedFilterHz * dt);
+            angularSpeedDegSec += (instSpeed - angularSpeedDegSec) * speedAlpha;
+
+            float cutoffHz = minCutoffHz + Math.min(maxExtraHz, angularSpeedDegSec * slope);
+            float smoothAlpha = 1f - (float) Math.exp(-TWO_PI * cutoffHz * dt);
+            smoothedWheelDeg += (targetDeg - smoothedWheelDeg) * smoothAlpha;
+
+            float absDeg = Math.abs(smoothedWheelDeg);
+            float effectiveDeg = absDeg <= deadDeg
+                    ? 0f
+                    : Math.signum(smoothedWheelDeg) * Math.min(
+                            wheelMaxDeg,
+                            (absDeg - deadDeg) * (wheelMaxDeg / Math.max(1f, wheelMaxDeg - deadDeg))
+                    );
+
+            nextGyroSteer = finite(effectiveDeg / wheelMaxDeg);
+            gyroSteer = nextGyroSteer;
+            if (Math.abs(nextGyroSteer - lastNotifiedGyroSteer) >= notifyStep || (nextGyroSteer == 0f && lastNotifiedGyroSteer != 0f)) {
+                lastNotifiedGyroSteer = nextGyroSteer;
+                shouldNotify = true;
             }
         }
-        System.arraycopy(rawQuat, 0, currentQuat, 0, 4);
-        hasLastQuat = true;
-
-        if (!hasNeutral) {
-            System.arraycopy(currentQuat, 0, neutralQuat, 0, 4);
-            hasNeutral = true;
-            unwrappedWheelRad = 0f;
-            smoothedWheelDeg = 0f;
-            prevTargetDeg = 0f;
-            angularSpeedDegSec = 0f;
-            lastSensorTimestampNs = event.timestamp;
-            gyroSteer = 0f;
-            if (controllerPad != null) controllerPad.setDisplayedGyroSteer(0f);
-            return;
-        }
-
-        // Swing-Twist around screen normal (+Z): clockwise rotation = positive right steer.
-        float rw = neutralQuat[0] * currentQuat[0] + neutralQuat[1] * currentQuat[1]
-                + neutralQuat[2] * currentQuat[2] + neutralQuat[3] * currentQuat[3];
-        float rz = neutralQuat[0] * currentQuat[3] - neutralQuat[1] * currentQuat[2]
-                + neutralQuat[2] * currentQuat[1] - neutralQuat[3] * currentQuat[0];
-
-        float rawTwistRad = wrapAnglePi(-2f * (float) Math.atan2(rz, rw));
-        int turns = Math.round((unwrappedWheelRad - rawTwistRad) / TWO_PI);
-        unwrappedWheelRad = rawTwistRad + turns * TWO_PI;
-
-        float maxTrack = Math.max(wheelMaxDeg * 1.5f, 270f);
-        float targetDeg = Math.max(-maxTrack, Math.min(maxTrack, (float) Math.toDegrees(unwrappedWheelRad)));
-
-        float dt = lastSensorTimestampNs == 0L
-                ? 0.008f
-                : Math.max(0.001f, Math.min(0.05f, (event.timestamp - lastSensorTimestampNs) * 1e-9f));
-        lastSensorTimestampNs = event.timestamp;
-
-        int profile = responseProfile;
-        float speedFilterHz = profile == PROFILE_F1 ? 24f : (profile == PROFILE_BALANCED ? 16f : 12f);
-        float minCutoffHz = profile == PROFILE_F1 ? 22f : (profile == PROFILE_BALANCED ? 11f : 6f);
-        float slope = profile == PROFILE_F1 ? 0.55f : (profile == PROFILE_BALANCED ? 0.28f : 0.16f);
-        float maxExtraHz = profile == PROFILE_F1 ? 63f : (profile == PROFILE_BALANCED ? 37f : 24f);
-        float deadDeg = profile == PROFILE_F1 ? 0.35f : (profile == PROFILE_BALANCED ? 0.8f : 1.3f);
-        float notifyStep = profile == PROFILE_F1 ? 0.0004f : (profile == PROFILE_BALANCED ? 0.0010f : 0.0015f);
-
-        float instSpeed = Math.abs(targetDeg - prevTargetDeg) / dt;
-        prevTargetDeg = targetDeg;
-        float speedAlpha = 1f - (float) Math.exp(-TWO_PI * speedFilterHz * dt);
-        angularSpeedDegSec += (instSpeed - angularSpeedDegSec) * speedAlpha;
-
-        float cutoffHz = minCutoffHz + Math.min(maxExtraHz, angularSpeedDegSec * slope);
-        float smoothAlpha = 1f - (float) Math.exp(-TWO_PI * cutoffHz * dt);
-        smoothedWheelDeg += (targetDeg - smoothedWheelDeg) * smoothAlpha;
-
-        float absDeg = Math.abs(smoothedWheelDeg);
-        float effectiveDeg = absDeg <= deadDeg
-                ? 0f
-                : Math.signum(smoothedWheelDeg) * Math.min(
-                        wheelMaxDeg,
-                        (absDeg - deadDeg) * (wheelMaxDeg / Math.max(1f, wheelMaxDeg - deadDeg))
-                );
-
-        gyroSteer = finite(effectiveDeg / wheelMaxDeg);
-        if (Math.abs(gyroSteer - lastNotifiedGyroSteer) >= notifyStep || (gyroSteer == 0f && lastNotifiedGyroSteer != 0f)) {
-            lastNotifiedGyroSteer = gyroSteer;
+        if (shouldNotify) {
             synchronized (sendLock) {
                 sendPending = true;
                 sendLock.notifyAll();
             }
         }
         if (controllerPad != null) {
-            controllerPad.setDisplayedGyroSteer(gyroSteer);
+            controllerPad.setDisplayedGyroSteer(nextGyroSteer);
         }
     }
 

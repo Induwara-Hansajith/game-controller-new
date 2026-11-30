@@ -15,7 +15,7 @@ KEYEVENTF_SCANCODE = 0x0008
 MAPVK_VK_TO_VSC_EX = 4
 
 # Euro Truck Simulator 2 / American Truck Simulator default keyboard shortcuts.
-# Indices 0..15 match ControllerPad / ControllerPadView Euro Truck button slots.
+# Indices 0..15 match ControllerPad Euro Truck button slots.
 EUROTRUCK_BUTTON_VKS: dict[int, int] = {
     0: 0x54,   # TRAILER -> T (attach)
     1: 0xDD,   # BLINK R -> ] (rblinker)

@@ -2,6 +2,31 @@ plugins {
     id 'com.android.application'
 }
 
+def versionFile = rootProject.file('../VERSION')
+def appVersion = versionFile.exists() ? versionFile.text.trim() : '0.1.0-beta.11'
+
+static int computeVersionCode(String version) {
+    def m = (version =~ /^(\d+)\.(\d+)\.(\d+)(?:-([A-Za-z]+)\.?(\d+))?$/)
+    if (!m.matches()) {
+        return 1000
+    }
+    int major = m.group(1) as int
+    int minor = m.group(2) as int
+    int patch = m.group(3) as int
+    String preLabel = m.group(4)
+    int preNum = m.group(5) ? (m.group(5) as int) : 0
+    int baseCode = major * 10000 + minor * 1000 + patch * 100
+    if (!preLabel) {
+        return baseCode + 99
+    }
+    // Keeps beta.11 at 1012 (> legacy 11) and monotonically below final 1099.
+    return baseCode + Math.min(98, preNum + 1)
+}
+
+base {
+    archivesName = "PocketController-Android-${appVersion}"
+}
+
 android {
     namespace 'com.pocketcontroller'
     compileSdk 36
@@ -10,8 +35,8 @@ android {
         applicationId 'com.pocketcontroller'
         minSdk 26
         targetSdk 35
-        versionCode 11
-        versionName '0.1.0-beta.10'
+        versionCode computeVersionCode(appVersion)
+        versionName appVersion
     }
 
     compileOptions {

@@ -410,7 +410,7 @@
       </div>
       <div class="badge-bar">
         <div class="tag">
-          <span style="color:#a78bfa;font-family:'JetBrains Mono';font-size:11px">v0.1.0-beta.10</span>
+          <span id="appVersion" style="color:#a78bfa;font-family:'JetBrains Mono';font-size:11px">v0.1.0-beta.11</span>
         </div>
         <div class="tag">
           <span id="dot" class="pulse-dot"></span>
@@ -557,7 +557,7 @@
     </div>
 
     <footer>
-      <span>Pocket Controller v0.1.0-beta.10 · Local UDP/TCP Low-Latency Protocol</span>
+      <span id="footerVersion">Pocket Controller · Local UDP/TCP Low-Latency Protocol</span>
       <span>Low Latency Touch & Tilt Emulation</span>
     </footer>
   </div>
@@ -593,8 +593,10 @@
 
     const autoMapToggle = document.getElementById('autoMapToggle');
     const ets2SetupStatus = document.getElementById('ets2SetupStatus');
+    let ets2NoticeUntil = 0;
     autoMapToggle.addEventListener('change', async () => {
       try {
+        ets2NoticeUntil = Date.now() + 5000;
         const res = await fetch('/mode', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -607,12 +609,14 @@
           ? 'Auto key mapping ON: Euro Truck buttons & shifter send ETS2 keys automatically.'
           : 'Auto key mapping OFF: sending raw joystick buttons (1-16).';
       } catch (err) {
+        ets2NoticeUntil = Date.now() + 5000;
         ets2SetupStatus.style.color = '#f43f5e';
         ets2SetupStatus.innerText = err.message;
       }
     });
 
     document.getElementById('ets2SetupBtn').addEventListener('click', async () => {
+      ets2NoticeUntil = Date.now() + 6000;
       ets2SetupStatus.style.color = '#94a3b8';
       ets2SetupStatus.innerText = 'Configuring ETS2 / ATS controls.sii profiles…';
       try {
@@ -673,6 +677,16 @@
         const isVjoyOk = Boolean(activeDriver) || Object.values(data.drivers || {}).some(d => d.available);
         document.getElementById('vjoyBadge').innerText = isVjoyOk ? 'ONLINE' : 'OFFLINE';
         document.getElementById('vjoyBadge').style.color = isVjoyOk ? 'var(--emerald)' : 'var(--rose)';
+
+        if (data.version) {
+          document.getElementById('appVersion').innerText = `v${data.version}`;
+          document.getElementById('footerVersion').innerText = `Pocket Controller v${data.version} · Local UDP/TCP Low-Latency Protocol`;
+        }
+        const ets2 = data.ets2 || {};
+        if (ets2.summary && Date.now() >= ets2NoticeUntil) {
+          ets2SetupStatus.style.color = ets2.ok ? '#34d399' : (ets2.status === 'needs_setup' ? '#f59e0b' : '#94a3b8');
+          ets2SetupStatus.innerText = ets2.summary;
+        }
 
         // Steering Wheel Angle
         const steer = Math.max(-1, Math.min(1, parseFloat(data.steer) || 0));

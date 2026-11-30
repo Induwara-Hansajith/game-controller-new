@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.1.0-beta.11 - ETS2 steering wheel recognition fix, iOS retirement & versioned builds
+
+### Steering wheel & ETS2 recognition
+- **ETS2 `controls.sii` wheel mode & conflict cleanup:** Fixed `c_relatsteer` staying enabled (`1.000000` relative gamepad steering instead of `0.000000` absolute steering wheel mode), forced `c_rsteersens` (`1.000000`) and `c_steer_func` (`0.000000`), normalized centered steering mix flags (`mix j_steer_c 1`), and stripped conflicting `derived(joy.*)` and legacy `joy.b*` bindings on `dsteerleft`, `dsteerright`, `dforward`, `dbackward`, `cstm_mod_1..6`, and action/gear mixes.
+- **DirectInput8 vJoy detection & live readiness status:** Added a `dinput8.dll` enumeration fallback when `global_controls.sii` does not list `vJoy Device` yet, plus live `ets2` profile inspection exposed via `/status`, desktop cockpit UI, and web HUD.
+- **Android steering stream & shifter animation fixes:** Included `gyroSteer` and `touchSteer` in `isAnyControlActive()` so steering-only motion streams at full `250Hz` (previously throttled to `50Hz`), synchronized sensor calibration with `onSensorChanged()`, and fixed `ControllerPad` shifter knob spring-back when gyro steering is enabled.
+
+### Platform scope & versioned build management
+- **iOS version terminated:** Removed the `ios/` Swift app and `.github/workflows/build-ios.yml` workflow; Pocket Controller now targets Android + Windows PC.
+- **Single-source versioning & `builds/<version>/` archive:** `VERSION` now drives `android/app/build.gradle`, `pc/version.py` (`--add-data` bundled), `pc/build.bat` (`PocketController-PC-<version>.exe` + EXE version resource), and the new `build-all.ps1` pipeline writing `builds/<version>/`, `SHA256SUMS.txt`, `build-info.json`, `builds/latest.json`, and `builds/manifest.json`.
+
 ## 0.1.0-beta.10 - Zero-setup Euro Truck auto button & wheel mapping
 
 ### Windows PC companion
