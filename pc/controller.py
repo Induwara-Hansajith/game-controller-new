@@ -7,6 +7,8 @@ import os
 import threading
 from pathlib import Path
 
+from keyboard_mapper import EuroTruckKeyMapper
+
 
 DEVICE_ID = 1
 HID_USAGE_X = 0x30
@@ -479,8 +481,10 @@ class UnifiedDevice:
     def __init__(self, vjoy_id: int = DEVICE_ID) -> None:
         self.xbox = Xbox360Device()
         self.vjoy = VJoyDevice(vjoy_id)
+        self.key_mapper = EuroTruckKeyMapper()
         self._lock = threading.RLock()
         self.selected_driver = "auto"
+        self.auto_map_eurotruck = True
         self._active_driver: str | None = None
 
     @property
@@ -522,6 +526,12 @@ class UnifiedDevice:
             self.vjoy.close()
             self._active_driver = None
             self.selected_driver = driver
+
+    def set_auto_map(self, enabled: bool) -> None:
+        with self._lock:
+            self.auto_map_eurotruck = bool(enabled)
+            if not self.auto_map_eurotruck:
+                self.key_mapper.release_all()
 
     def _candidate_backends(self, mode: str):
         if self.selected_driver == "xinput":
@@ -571,10 +581,19 @@ class UnifiedDevice:
             mode = str(data.get("mode", "racepad")).lower()
             self._activate(mode)
             backend = self.xbox if self._active_driver == "xinput" else self.vjoy
-            backend.apply(data)
+            if mode == "eurotruck" and self.auto_map_eurotruck:
+                self.key_mapper.apply(data.get("buttons", []), data.get("dpad", {}))
+                axis_payload = dict(data)
+                axis_payload["buttons"] = []
+                axis_payload["dpad"] = {}
+                backend.apply(axis_payload)
+            else:
+                self.key_mapper.release_all()
+                backend.apply(data)
 
     def neutral(self) -> None:
         with self._lock:
+            self.key_mapper.release_all()
             for backend in (self.xbox, self.vjoy):
                 try:
                     backend.neutral()

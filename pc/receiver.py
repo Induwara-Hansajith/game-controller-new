@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from controller import ControllerDevice, ControllerUnavailable, VJoyUnavailable
+import ets2_autoconfig
 
 
 if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
@@ -32,7 +33,7 @@ STALE_TIMEOUT_SEC = 0.45
 HEARTBEAT_TIMEOUT_SEC = 6.0
 DISCONNECT_GRACE_SEC = 3.5
 PAIRING_PIN = f"{secrets.randbelow(1_000_000):06d}"
-VERSION = "0.1.0-beta.9"
+VERSION = "0.1.0-beta.10"
 BINARY_UDP_MAGIC = b"PCU1"
 BINARY_UDP_STRUCT = struct.Struct("!4s8sIB12fBH")
 
@@ -62,6 +63,7 @@ state = {
     "addresses": [],
     "vjoy": "Checking…",
     "driver": "auto",
+    "auto_map": True,
     "active_driver": "",
     "drivers": {},
     "controller_mode": "racepad",
@@ -126,6 +128,7 @@ def refresh_driver_state(device: ControllerDevice, **values: object) -> None:
     update_state(
         vjoy=device.description,
         driver=device.selected_driver,
+        auto_map=bool(getattr(device, "auto_map_eurotruck", True)),
         active_driver=active,
         drivers=device.drivers,
         **values,
@@ -249,6 +252,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.do_GET()
         elif self.path == "/mode":
             self._set_driver()
+        elif self.path == "/ets2_autoconfig":
+            self._run_ets2_autoconfig()
         else:
             self.send_error(404)
 
@@ -268,10 +273,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
         try:
             length = int(self.headers.get("Content-Length", "0"))
             if length <= 0 or length > 1024:
-                raise ValueError("Expected a small JSON body with a driver field.")
+                raise ValueError("Expected a small JSON body with driver or auto_map fields.")
             payload = json.loads(self.rfile.read(length).decode("utf-8"))
-            driver = payload.get("driver") if isinstance(payload, dict) else None
-            controller_device.set_driver(str(driver or ""))
+            if not isinstance(payload, dict):
+                raise ValueError("Expected a JSON object.")
+            if "driver" in payload and payload["driver"] is not None:
+                controller_device.set_driver(str(payload["driver"]))
+            if "auto_map" in payload:
+                controller_device.set_auto_map(bool(payload["auto_map"]))
         except (ValueError, TypeError, json.JSONDecodeError, UnicodeDecodeError) as exc:
             self._json_response(400, {"ok": False, "error": str(exc)})
             return
@@ -279,7 +288,22 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._json_response(409, {"ok": False, "error": str(exc)})
             return
         refresh_driver_state(controller_device, **_neutral_fields())
-        self._json_response(200, {"ok": True, "driver": controller_device.selected_driver})
+        self._json_response(200, {
+            "ok": True,
+            "driver": controller_device.selected_driver,
+            "auto_map": bool(getattr(controller_device, "auto_map_eurotruck", True)),
+        })
+
+    def _run_ets2_autoconfig(self) -> None:
+        if controller_device is None:
+            self._json_response(503, {"ok": False, "error": "Controller backend is not ready."})
+            return
+        result = ets2_autoconfig.configure_profiles(
+            preferred_driver=controller_device.selected_driver,
+            vjoy_available=controller_device.vjoy.is_available,
+            xinput_available=controller_device.xbox.is_available,
+        )
+        self._json_response(200 if result.get("ok") else 409, result)
 
     def log_message(self, _format: str, *_args: object) -> None:
         return

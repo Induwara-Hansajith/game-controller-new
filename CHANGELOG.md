@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.0-beta.10 - Zero-setup Euro Truck auto button & wheel mapping
+
+### Windows PC companion
+
+- **Automatic Euro Truck key mapping (`pc/keyboard_mapper.py`, ON by default):** in Euro Truck preset, all 16 truck buttons (`TRAIL` `T`, `IND L` `[`, `IND R` `]`, `HI-BEAM` `K`, `SHFT−` `LCtrl`, `SHFT+` `LShift`, `RET−` `;`, `RET+` `'`, `BEACON` `O`, `HORN` `H`, `LIGHTS` `L`, `WIPER` `P`, `ENGINE` `E`, `HAZARD` `F`, `CRUISE` `C`, `PARK BRK` `Space`) and the 4 `LOOK` D-pad directions (`9` cam cycle, `1` cab view, `Num /` look left, `Num *` look right) emit DirectInput-compatible hardware scan codes via Win32 `SendInput` automatically while holding raw controller button bits at `0` so partial game bindings never double-trigger.
+- **1-Click ETS2 / ATS Wheel & Pedal Setup (`pc/ets2_autoconfig.py`):** added a desktop and web UI button (`POST /ets2_autoconfig`) that finds `profiles` and `steam_profiles` (`controls.sii`), backs them up to `controls.sii.pocketcontroller.bak`, selects `vJoy Device` or `Xbox 360`, calibrates steering/throttle/brake/clutch polarity (`c_jz*`/`c_ji*`), and strips conflicting `joy.b*` lines.
+
 ## 0.1.0-beta.9 - Euro Truck Simulator preset, truck wheel, paddles & gear shifter
 
 ### Android & iOS mobile apps

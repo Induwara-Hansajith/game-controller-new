@@ -410,7 +410,7 @@
       </div>
       <div class="badge-bar">
         <div class="tag">
-          <span style="color:#a78bfa;font-family:'JetBrains Mono';font-size:11px">v0.1.0-beta.9</span>
+          <span style="color:#a78bfa;font-family:'JetBrains Mono';font-size:11px">v0.1.0-beta.10</span>
         </div>
         <div class="tag">
           <span id="dot" class="pulse-dot"></span>
@@ -464,8 +464,18 @@
           </select>
           <div id="vjoyStatus" style="font-size:14px;font-weight:600;color:#f8fafc;margin-top:10px">Checking controller drivers…</div>
           <p id="vjoyDetails" style="font-size:12px;color:var(--muted);margin-top:6px;line-height:1.5">
-            Auto selects XInput for Gamepad mode and vJoy for Racepad / Euro Truck modes when available. vJoy maps clutch and handbrake to RX/RY and uses the POV hat for D-pad.
+            Auto selects XInput for Gamepad mode and vJoy for Racepad / Euro Truck modes when available. Euro Truck mode auto-maps all buttons &amp; shifter to ETS2 keys.
           </p>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid rgba(255,255,255,0.08)">
+            <label style="display:flex;align-items:center;gap:8px;font-size:12px;color:#e2e8f0;cursor:pointer">
+              <input id="autoMapToggle" type="checkbox" checked style="accent-color:#f59e0b;width:15px;height:15px">
+              Auto-map Truck buttons &amp; shifter to ETS2 keys
+            </label>
+            <button id="ets2SetupBtn" type="button" style="background:rgba(245,158,11,0.14);border:1px solid rgba(245,158,11,0.45);color:#fde68a;border-radius:8px;padding:6px 10px;font-size:11px;font-weight:700;cursor:pointer">
+              1-Click Setup ETS2 / ATS Wheel
+            </button>
+          </div>
+          <div id="ets2SetupStatus" style="margin-top:6px;font-size:11.5px;color:#a78bfa"></div>
         </div>
         <p style="margin-top:14px;font-size:12px;color:#64748b;line-height:1.4">
           Device automatically returns to neutral upon phone screen lock or disconnection.
@@ -547,14 +557,14 @@
     </div>
 
     <footer>
-      <span>Pocket Controller v0.1.0-beta.9 · Local UDP/TCP Low-Latency Protocol</span>
+      <span>Pocket Controller v0.1.0-beta.10 · Local UDP/TCP Low-Latency Protocol</span>
       <span>Low Latency Touch & Tilt Emulation</span>
     </footer>
   </div>
 
   <script>
     const STD_BTN_LABELS = ['A', 'B', 'X', 'Y', 'LB', 'RB', 'BACK', 'START', 'PIT', 'HORN', 'LIGHT', 'WIPER', 'IGN', 'NITRO', 'CRUISE', 'H-BRK'];
-    const TRUCK_BTN_LABELS = ['TRAIL', 'IND R', 'IND L', 'H-BM', 'SHFT-', 'SHFT+', 'RET-', 'RET+', 'BEACN', 'HORN', 'LIGHT', 'WIPER', 'IGN', 'HAZRD', 'CRUSE', 'PARK'];
+    const TRUCK_BTN_LABELS = ['TRAIL [T]', 'IND R []]', 'IND L [[]', 'H-BM [K]', 'SHFT- [Ct]', 'SHFT+ [Sh]', 'RET- [;]', "RET+ [']", 'BEACN [O]', 'HORN [H]', 'LIGHT [L]', 'WIPER [P]', 'IGN [E]', 'HAZRD [F]', 'CRUSE [C]', 'PARK [Sp]'];
     let lastWebBtnMode = '';
     const cluster = document.getElementById('buttonCluster');
     const btnElements = STD_BTN_LABELS.map((label, idx) => {
@@ -578,6 +588,42 @@
         document.getElementById('phoneStatusMsg').innerText = `Output driver set to ${driverSelect.options[driverSelect.selectedIndex].text}.`;
       } catch (error) {
         document.getElementById('phoneStatusMsg').innerText = `Driver selection failed: ${error.message}`;
+      }
+    });
+
+    const autoMapToggle = document.getElementById('autoMapToggle');
+    const ets2SetupStatus = document.getElementById('ets2SetupStatus');
+    autoMapToggle.addEventListener('change', async () => {
+      try {
+        const res = await fetch('/mode', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ auto_map: autoMapToggle.checked })
+        });
+        const out = await res.json();
+        if (!res.ok || !out.ok) throw new Error(out.error || 'Failed to toggle auto-map.');
+        ets2SetupStatus.style.color = autoMapToggle.checked ? '#34d399' : '#f59e0b';
+        ets2SetupStatus.innerText = autoMapToggle.checked
+          ? 'Auto key mapping ON: Euro Truck buttons & shifter send ETS2 keys automatically.'
+          : 'Auto key mapping OFF: sending raw joystick buttons (1-16).';
+      } catch (err) {
+        ets2SetupStatus.style.color = '#f43f5e';
+        ets2SetupStatus.innerText = err.message;
+      }
+    });
+
+    document.getElementById('ets2SetupBtn').addEventListener('click', async () => {
+      ets2SetupStatus.style.color = '#94a3b8';
+      ets2SetupStatus.innerText = 'Configuring ETS2 / ATS controls.sii profiles…';
+      try {
+        const res = await fetch('/ets2_autoconfig', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+        const out = await res.json();
+        if (!res.ok || !out.ok) throw new Error(out.error || 'Auto-setup failed.');
+        ets2SetupStatus.style.color = '#34d399';
+        ets2SetupStatus.innerText = out.message;
+      } catch (err) {
+        ets2SetupStatus.style.color = '#f43f5e';
+        ets2SetupStatus.innerText = err.message;
       }
     });
 
@@ -614,6 +660,9 @@
 
         const selectedDriver = data.driver || 'auto';
         if (document.activeElement !== driverSelect) driverSelect.value = selectedDriver;
+        if (typeof data.auto_map === 'boolean' && document.activeElement !== autoMapToggle) {
+          autoMapToggle.checked = data.auto_map;
+        }
         const activeDriver = data.active_driver || '';
 
         // Gamepad Status (Xbox 360 XInput or vJoy)

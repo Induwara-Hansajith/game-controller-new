@@ -17,12 +17,15 @@ from pathlib import Path
 from tkinter import ttk
 
 
+import receiver
+import ets2_autoconfig
+
 APP_DIR = Path(__file__).resolve().parent
-VERSION = "0.1.0-beta.9"
+VERSION = "0.1.0-beta.10"
 STD_BTN_NAMES = ["A", "B", "X", "Y", "LB", "RB", "BACK", "START",
                  "PIT", "HORN", "LIGHT", "WIPER", "IGN", "NITRO", "CRUISE", "H-BRK"]
-TRUCK_BTN_NAMES = ["TRAIL", "IND R", "IND L", "H-BM", "SHFT-", "SHFT+", "RET-", "RET+",
-                   "BEACN", "HORN", "LIGHT", "WIPER", "IGN", "HAZRD", "CRUSE", "PARK"]
+TRUCK_BTN_NAMES = ["TRAIL T", "IND R ]", "IND L [", "H-BM K", "SHF- Ct", "SHF+ Sh", "RET- ;", "RET+ '",
+                   "BEAC O", "HORN H", "LGHT L", "WIPR P", "IGN E", "HAZD F", "CRUS C", "PARK Sp"]
 
 
 def run_receiver() -> None:
@@ -52,6 +55,8 @@ class PocketControllerApp:
         self.phone_var = tk.StringVar(value="Waiting for phone…")
         self.vjoy_var = tk.StringVar(value="Checking controller drivers…")
         self.driver_var = tk.StringVar(value="Auto")
+        self.auto_map_var = tk.BooleanVar(value=True)
+        self.ets2_status_var = tk.StringVar(value="Euro Truck buttons, paddles & shifter auto-map to game keys automatically.")
         self.mode_var = tk.StringVar(value="RACEPAD")
         self.sticks_var = tk.StringVar(value="Sticks  L 0.00, 0.00   R 0.00, 0.00")
         self.dpad_var = tk.StringVar(value="D-pad  -")
@@ -187,7 +192,7 @@ class PocketControllerApp:
         btn_row = tk.Frame(right_panel, bg="#120e1c")
         btn_row.pack(fill="x")
         for idx, name in enumerate(STD_BTN_NAMES):
-            box = tk.Label(btn_row, text=f"{name}\n{idx+1}", bg="#181324", fg="#94a3b8", width=5, pady=4,
+            box = tk.Label(btn_row, text=f"{name}\n{idx+1}", bg="#181324", fg="#94a3b8", width=7, pady=4,
                            font=("Segoe UI Semibold", 8), highlightthickness=1, highlightbackground="#2e253e")
             box.grid(row=idx // 8, column=idx % 8, sticky="nsew", padx=3, pady=3)
             self.button_widgets.append(box)
@@ -221,6 +226,30 @@ class PocketControllerApp:
         sub_info.pack(fill="x", pady=(6, 0))
         tk.Label(sub_info, text="Auto chooses XInput for Gamepad mode and vJoy for Racepad / Euro Truck modes when available. UDP discovery uses port 8767.",
                  fg="#64748b", bg="#120e1c", font=("Segoe UI", 8)).pack(anchor="w")
+
+        ets_bar = tk.Frame(vjoy_card, bg="#120e1c")
+        ets_bar.pack(fill="x", pady=(10, 0))
+        self.auto_map_chk = tk.Checkbutton(
+            ets_bar,
+            text="Auto-map Euro Truck buttons & shifter to ETS2 keys",
+            variable=self.auto_map_var,
+            command=self._toggle_auto_map,
+            bg="#120e1c", fg="#f8fafc", activebackground="#120e1c", activeforeground="#ffffff",
+            selectcolor="#1a1426", font=("Segoe UI Semibold", 8), highlightthickness=0,
+        )
+        self.auto_map_chk.pack(side="left")
+        ttk.Button(
+            ets_bar,
+            text="1-Click Setup ETS2 / ATS Wheel",
+            style="Outline.TButton",
+            command=self._setup_ets2,
+        ).pack(side="right")
+
+        self.ets2_status_lbl = tk.Label(
+            vjoy_card, textvariable=self.ets2_status_var, fg="#a78bfa", bg="#120e1c",
+            font=("Segoe UI", 8), wraplength=640, justify="left",
+        )
+        self.ets2_status_lbl.pack(anchor="w", pady=(4, 0))
 
         self._draw_wheel(0.0)
 
@@ -438,6 +467,8 @@ class PocketControllerApp:
         driver_labels = {"auto": "Auto", "xinput": "Xbox 360 (XInput)", "vjoy": "vJoy (Sim Wheel)"}
         if self.driver_var.get() != driver_labels.get(driver, "Auto"):
             self.driver_var.set(driver_labels.get(driver, "Auto"))
+        if "auto_map" in data and bool(data["auto_map"]) != self.auto_map_var.get():
+            self.auto_map_var.set(bool(data["auto_map"]))
         active_driver = str(data.get("active_driver") or "")
         driver_error = str(data.get("driver_error") or "")
         vjoy_str = str(data.get("vjoy", "No virtual controller driver ready"))
@@ -519,6 +550,60 @@ class PocketControllerApp:
             self.message_var.set(f"Output driver set to {self.driver_var.get()}.")
         except (OSError, urllib.error.URLError, json.JSONDecodeError, RuntimeError) as exc:
             self.message_var.set(f"Output driver change failed: {exc}")
+
+    def _toggle_auto_map(self) -> None:
+        enabled = bool(self.auto_map_var.get())
+        request = urllib.request.Request(
+            "http://127.0.0.1:8765/mode",
+            data=json.dumps({"auto_map": enabled}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=1.0) as response:
+                result = json.loads(response.read().decode("utf-8"))
+            if not result.get("ok"):
+                raise RuntimeError(result.get("error", "Could not update auto-map setting."))
+            self.ets2_status_var.set(
+                "Auto key mapping ON: Euro Truck buttons, paddles & shifter trigger ETS2 keys directly."
+                if enabled
+                else "Auto key mapping OFF: sending raw controller button indices (1-16)."
+            )
+            self.ets2_status_lbl.configure(fg="#34d399" if enabled else "#f59e0b")
+        except (OSError, urllib.error.URLError, json.JSONDecodeError, RuntimeError) as exc:
+            self.ets2_status_var.set(f"Auto-map toggle failed: {exc}")
+            self.ets2_status_lbl.configure(fg="#f43f5e")
+
+    def _setup_ets2(self) -> None:
+        request = urllib.request.Request(
+            "http://127.0.0.1:8765/ets2_autoconfig",
+            data=b"{}",
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=3.0) as response:
+                result = json.loads(response.read().decode("utf-8"))
+            ok = bool(result.get("ok"))
+            msg = result.get("message") or result.get("error") or "Done."
+        except urllib.error.HTTPError as err:
+            try:
+                result = json.loads(err.read().decode("utf-8"))
+                msg = result.get("error") or str(err)
+            except Exception:
+                msg = str(err)
+            ok = False
+        except Exception:
+            preferred = {
+                "Auto": "auto",
+                "Xbox 360 (XInput)": "xinput",
+                "vJoy (Sim Wheel)": "vjoy",
+            }.get(self.driver_var.get(), "auto")
+            res = ets2_autoconfig.configure_profiles(preferred_driver=preferred)
+            ok = bool(res.get("ok"))
+            msg = res.get("message") or res.get("error") or "Done."
+        self.ets2_status_var.set(msg)
+        self.ets2_status_lbl.configure(fg="#34d399" if ok else "#f43f5e")
 
     def close(self) -> None:
         self.closed = True
